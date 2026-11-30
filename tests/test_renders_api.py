@@ -169,7 +169,7 @@ def test_render_routes_require_auth(client, method, url):
 
 
 def test_lifespan_starts_and_stops_threads(settings):
-    ours = {"render-worker", "sweeper"}
+    ours = {"render-worker", "sweeper", "strip-worker"}
     assert not ours & {t.name for t in threading.enumerate()}
     with TestClient(create_app(settings)):
         assert ours <= {t.name for t in threading.enumerate()}

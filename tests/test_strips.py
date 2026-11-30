@@ -77,3 +77,48 @@ def test_make_strip_failure_raises_and_leaves_no_file(tmp_path):
     with pytest.raises(StripError):
         make_strip(meta, tmp_path / "s.jpg")
     assert not (tmp_path / "s.jpg").exists()
+
+
+def _ffmpeg_calls(monkeypatch) -> list[list[str]]:
+    calls = []
+    real = strips.subprocess.run
+
+    def spy(cmd, *a, **k):
+        calls.append(cmd)
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr(strips.subprocess, "run", spy)
+    return calls
+
+
+def test_make_strip_keyframe_only_branch(tmp_path, monkeypatch):
+    meta = _meta(make_video(tmp_path / "v.mp4", 320, 180, 6.0, gop=15), "video")
+    monkeypatch.setattr(strips, "KEYFRAME_ONLY_FROM_SEC", 0)
+    calls = _ffmpeg_calls(monkeypatch)
+    planned = plan_layout("video", meta.duration_sec, meta.width, meta.height)
+    lay = make_strip(meta, tmp_path / "s.jpg")
+    assert len(calls) == 1 and "nokey" in calls[0]
+    assert 1 <= lay.count <= planned.count
+    assert Image.open(tmp_path / "s.jpg").size == (lay.count * lay.tile_width, lay.tile_height)
+
+
+def test_keyframe_only_falls_back_to_full_decode(tmp_path, monkeypatch):
+    # One keyframe only (the default x264 GOP is longer than the clip): keyframes alone
+    # give the fps filter nothing to work with, so the clip is decoded in full.
+    meta = _meta(make_video(tmp_path / "v.mp4", 320, 180, 4.0), "video")
+    monkeypatch.setattr(strips, "KEYFRAME_ONLY_FROM_SEC", 0)
+    calls = _ffmpeg_calls(monkeypatch)
+    lay = make_strip(meta, tmp_path / "s.jpg")
+    assert len(calls) == 2 and "nokey" in calls[0] and "nokey" not in calls[1]
+    assert lay.count == 4
+    assert Image.open(tmp_path / "s.jpg").size == (4 * lay.tile_width, lay.tile_height)
+
+
+def test_ffmpeg_failure_logs_stderr(tmp_path, caplog):
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"not a video")
+    meta = FileMeta("f", "video", bad, "bad.mp4", 11, 3.0, 320, 180, 30.0, 0, 0.0)
+    with caplog.at_level("WARNING", logger="app.strips"), pytest.raises(StripError):
+        make_strip(meta, tmp_path / "s.jpg")
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings and "Invalid data" in warnings[0].getMessage()

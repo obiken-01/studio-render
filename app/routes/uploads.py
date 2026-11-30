@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -6,6 +7,7 @@ from app.auth import require_user
 from app.errors import ApiError, ok
 from app.render.worker import RenderQueue, get_queue
 from app.storage import Store, get_store
+from app.strip_worker import StripWorker, get_strip_worker
 
 router = APIRouter(dependencies=[Depends(require_user)])
 
@@ -53,8 +55,18 @@ def cancel_upload(upload_id: str, store: Store = Depends(get_store)):
 
 
 @router.post("/uploads/{upload_id}/complete")
-def complete_upload(upload_id: str, store: Store = Depends(get_store)):
-    return ok(store.complete_upload(upload_id).public())
+def complete_upload(upload_id: str, store: Store = Depends(get_store),
+                    strips: StripWorker = Depends(get_strip_worker)):
+    meta = store.complete_upload(upload_id)
+    strips.enqueue(meta.file_id)  # made in the background; never waited on here
+    return ok(meta.public())
+
+
+@router.get("/files/{file_id}/strip")
+async def file_strip(file_id: str, strips: StripWorker = Depends(get_strip_worker)):
+    path, layout = await run_in_threadpool(strips.get, file_id)
+    return FileResponse(path, media_type="image/jpeg",
+                        headers=layout.headers() | {"Cache-Control": "private, max-age=3600"})
 
 
 @router.delete("/files/{file_id}")

@@ -18,6 +18,7 @@ from app.config import Settings, get_settings  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.render.worker import RenderQueue, get_queue  # noqa: E402
 from app.storage import Store, get_store  # noqa: E402
+from app.strip_worker import StripWorker, get_strip_worker  # noqa: E402
 
 
 @pytest.fixture
@@ -47,11 +48,20 @@ def queue(settings, store):
 
 
 @pytest.fixture
-def client(settings, store, queue):
+def strip_worker(store):
+    w = StripWorker(store)
+    w.start()
+    yield w
+    w.stop()
+
+
+@pytest.fixture
+def client(settings, store, queue, strip_worker):
     app = create_app(settings)
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_queue] = lambda: queue
+    app.dependency_overrides[get_strip_worker] = lambda: strip_worker
     return TestClient(app)
 
 

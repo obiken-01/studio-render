@@ -11,7 +11,7 @@ def _run(args: list[str]) -> None:
 
 
 def make_video(path: Path, w: int = 1920, h: int = 1080, dur: float = 6.0, fps: int = 30,
-               rotate: int = 0) -> Path:
+               rotate: int = 0, gop: int | None = None) -> Path:
     """H.264 test clip, no audio. With rotate=90 the stored stream stays w x h and only the
     display-matrix rotation is set (no re-encode), so players show it as h x w."""
     path = Path(path)
@@ -19,7 +19,7 @@ def make_video(path: Path, w: int = 1920, h: int = 1080, dur: float = 6.0, fps: 
     _run([
         "-f", "lavfi", "-i", f"testsrc2=size={w}x{h}:rate={fps}",
         "-t", str(dur), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "38",
-        "-pix_fmt", "yuv420p", str(target),
+        *(["-g", str(gop)] if gop else []), "-pix_fmt", "yuv420p", str(target),
     ])
     if rotate != 0:
         _run(["-display_rotation", str(rotate), "-i", str(target), "-c", "copy", str(path)])

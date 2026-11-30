@@ -32,6 +32,7 @@ clip audio is always dropped. One render runs at a time; up to `STUDIO_QUEUE_MAX
 | A rendered mp4 | 15 minutes after it has been downloaded, or at the time limit if never downloaded. |
 | Uploaded files and unfinished uploads | `STUDIO_TTL_HOURS` after upload (24 hours by default), or when deleted from the page. |
 | Render intermediates | As soon as the render ends, whether it worked or not. |
+| Strips (frame pictures) | With their file: when it is deleted, expires or the project is cleared. A strip left without its file is removed by the sweep after `STUDIO_TTL_HOURS`. |
 | Everything | On `DELETE /projects/current`, and on any redeploy or restart where the disk is not kept. |
 
 A sweeper runs every 10 minutes, so a timed deletion can happen up to 10 minutes late.
@@ -59,6 +60,8 @@ app/
   errors.py      error envelope and handlers
   models.py      FileMeta and Upload records
   storage.py     chunked uploads, file registry, limits, cleanup sweep
+  strips.py      frame strips: one JPEG sprite of thumbnails per video or photo
+  strip_worker.py  background thread that makes strips, one file at a time
   probe.py       ffprobe and photo inspection
   beats.py       song decode and beat detection
   slots.py       beat grid to slots, templates to slots
@@ -160,7 +163,8 @@ every file belongs to it.
 | `GET /renders/{jobId}` | Returns `{jobId, status, percent, position, message}`. `status` is `queued` (with `position`), `running` (with `percent`), `done` or `failed` (with `message`). |
 | `POST /renders/{jobId}/download-link` | Only for a finished render. Returns `{url, expiresInSec}`: a path with a random token, valid for 300 seconds. |
 | `GET /renders/{jobId}/file?token=...` | Streams the mp4 as an attachment. No Bearer header; the token authorises it. The mp4 is deleted 15 minutes after a download completes. |
-| `DELETE /files/{fileId}` | Deletes one uploaded file. |
+| `GET /files/{fileId}/strip` | The frame strip for a video or photo: one JPEG sprite of tiles side by side, 90 px high, one tile per second of video (at most 120, spread evenly over longer clips) or one tile for a photo. Strips are made in the background after `complete`; asking for one not made yet puts it first in line and waits up to 60 s. Headers `X-Strip-Count`, `X-Strip-Interval` (seconds between tiles), `X-Strip-Tile-Width`, `X-Strip-Tile-Height` (exposed to CORS) and `Cache-Control: private, max-age=3600`. 404 `unknown_file`, 422 `wrong_file_kind` for audio, 503 `strip_busy` if still being made (try again), 500 `strip_failed` if it could not be made (a later request tries once more). |
+| `DELETE /files/{fileId}` | Deletes one uploaded file and its strip. |
 | `DELETE /renders/{jobId}` | Removes one render and its output (cancels it if still queued or running). |
 | `GET /projects/current` | Everything the server holds, so a reloaded page can pick up again: `{files, uploads, renders, limits, usedBytes}`. `files` are the completed files (same fields as `complete`, oldest first). `uploads` are uploads in progress: `{uploadId, filename, size, kind, chunkSize, totalChunks, received}`. `renders` are the render jobs (same fields as `GET /renders/{jobId}`, oldest first). `limits` is `{maxFileBytes, maxProjectBytes, ttlHours, chunkSize}`. `usedBytes` counts completed files plus the full declared size of uploads in progress. |
 | `DELETE /projects/current` | Clears the whole project: every upload and file, and every render. |
@@ -198,7 +202,7 @@ before the body is read. The chunk upload `PUT` is the exception: it takes up to
 | 413 | `body_too_large` | The request body is over 1 MB (every route except the chunk upload). |
 | 415 | `unsupported_type` | The extension is not allowed for that `kind`. |
 | 422 | `invalid_request` | The body failed validation (`details.errors` lists the fields), or the file size is not valid. |
-| 422 | `unknown_file`, `wrong_file_kind` | A file id in an analyze, draft or render request is missing or is the wrong kind. |
+| 422 | `unknown_file`, `wrong_file_kind` | A file id in an analyze, draft or render request is missing or is the wrong kind (also an audio file sent to `GET /files/{fileId}/strip`). |
 | 422 | `unreadable_file` | ffprobe, the audio decoder or the image decoder cannot read the upload (also a photo over 200 megapixels). |
 | 422 | `audio_too_long` | The song is longer than 15 minutes (checked at `complete`). |
 | 422 | `no_beats`, `not_enough_footage`, `template_too_long` | A draft cannot be built from the given music, footage or template. |
@@ -206,4 +210,6 @@ before the body is read. The chunk upload `PUT` is the exception: it takes up to
 | 429 | `queue_full` | `STUDIO_QUEUE_MAX` renders are already waiting. |
 | other 4xx | `http_error` | Any other framework-level error. |
 | 500 | `server_error` | Unhandled error. No details are returned; CORS headers are still sent. |
+| 500 | `strip_failed` | The frame strip for a file could not be made. |
+| 503 | `strip_busy` | The frame strip is still being made; try again. |
 | 507 | `disk_full` | Not enough free disk. |

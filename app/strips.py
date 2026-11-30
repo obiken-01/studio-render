@@ -17,6 +17,7 @@ TILE_HEIGHT = 90
 MAX_TILES = 120
 FFMPEG_TIMEOUT_SEC = 60
 KEYFRAME_ONLY_FROM_SEC = 20
+STDERR_LOG_CHARS = 2048
 
 
 class StripError(Exception):
@@ -82,23 +83,43 @@ def make_strip(meta: FileMeta, dest: Path) -> StripLayout:
         raise StripError("The strip could not be made.") from exc
 
 
+def _extract_frames(meta: FileMeta, lay: StripLayout, out_dir: str,
+                    keyframes_only: bool) -> list[Path]:
+    fast = ["-skip_frame", "nokey"] if keyframes_only else []
+    cmd = ["ffmpeg", "-v", "error", "-y", *INPUT_PROTOCOLS, *fast, "-i", str(meta.path),
+           "-map", "0:V:0", "-an",
+           "-vf", f"fps=1/{lay.interval:.6f},scale={lay.tile_width}:{lay.tile_height}",
+           "-frames:v", str(lay.count), "-q:v", "5", os.path.join(out_dir, "%03d.jpg")]
+    try:
+        subprocess.run(cmd, check=True, capture_output=True, stdin=subprocess.DEVNULL,
+                       timeout=FFMPEG_TIMEOUT_SEC)
+    except (OSError, subprocess.SubprocessError) as exc:
+        stderr = getattr(exc, "stderr", None) or b""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", "replace")
+        logger.warning("ffmpeg could not make a strip: %s; stderr: %s",
+                       exc, stderr[-STDERR_LOG_CHARS:])
+        raise StripError("ffmpeg failed.") from exc
+    return sorted(Path(out_dir).glob("*.jpg"))[:lay.count]
+
+
 def _video_strip(meta: FileMeta, dest: Path, lay: StripLayout) -> StripLayout:
     with tempfile.TemporaryDirectory(prefix="strip-") as tmp:
         # Decoding every frame of a long 4K clip is too slow (~20 s for 60 s of HEVC). For long
         # clips, with one-second tiles or sparser, keyframes alone are close enough: the fps
-        # filter repeats a frame across any gap. Short clips stay exact.
+        # filter repeats a frame across any gap. Short clips stay exact. A clip with too few
+        # keyframes can give no frames that way; it is then decoded in full.
         long_clip = (meta.duration_sec or 0) >= KEYFRAME_ONLY_FROM_SEC
-        fast = ["-skip_frame", "nokey"] if long_clip and lay.interval >= 1 else []
-        cmd = ["ffmpeg", "-v", "error", "-y", *INPUT_PROTOCOLS, *fast, "-i", str(meta.path),
-               "-map", "0:V:0", "-an",
-               "-vf", f"fps=1/{lay.interval:.6f},scale={lay.tile_width}:{lay.tile_height}",
-               "-frames:v", str(lay.count), "-q:v", "5", os.path.join(tmp, "%03d.jpg")]
-        try:
-            subprocess.run(cmd, check=True, capture_output=True, stdin=subprocess.DEVNULL,
-                           timeout=FFMPEG_TIMEOUT_SEC)
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise StripError("ffmpeg failed.") from exc
-        frames = sorted(Path(tmp).glob("*.jpg"))[:lay.count]
+        frames: list[Path] = []
+        if long_clip and lay.interval >= 1:
+            try:
+                frames = _extract_frames(meta, lay, tmp, keyframes_only=True)
+            except StripError:
+                frames = []
+        if not frames:
+            for f in Path(tmp).glob("*.jpg"):
+                f.unlink()
+            frames = _extract_frames(meta, lay, tmp, keyframes_only=False)
         if not frames:
             raise StripError("No frames were produced.")
         sprite = Image.new("RGB", (len(frames) * lay.tile_width, lay.tile_height))

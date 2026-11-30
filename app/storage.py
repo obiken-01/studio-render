@@ -70,6 +70,7 @@ class Store:
         self.files_dir = self.data_dir / "files"
         self.renders_dir = self.data_dir / "renders"
         self.work_dir = self.data_dir / "work"
+        self.strips_dir = self.data_dir / "strips"
         self._check_writable()
         self._lock = threading.Lock()
         self._uploads: dict[str, Upload] = {}
@@ -81,7 +82,8 @@ class Store:
         """Fail at startup, naming the setting, if the data dir cannot be used (for example a
         mounted volume not writable by the service user)."""
         try:
-            for d in (self.uploads_dir, self.files_dir, self.renders_dir, self.work_dir):
+            for d in (self.uploads_dir, self.files_dir, self.renders_dir, self.work_dir,
+                      self.strips_dir):
                 d.mkdir(parents=True, exist_ok=True)
             probe = self.data_dir / f".write-check-{os.getpid()}"
             probe.write_bytes(b"ok")
@@ -136,6 +138,18 @@ class Store:
     @staticmethod
     def _unlink(path: Path) -> None:
         path.unlink(missing_ok=True)
+
+    # ---- strips (the picture sprite and its layout sidecar, made by the strip worker) ----
+
+    def strip_path(self, file_id: str) -> Path:
+        return self.strips_dir / f"{file_id}.jpg"
+
+    def strip_layout_path(self, file_id: str) -> Path:
+        return self.strips_dir / f"{file_id}.json"
+
+    def remove_strip(self, file_id: str) -> None:
+        self._unlink(self.strip_path(file_id))
+        self._unlink(self.strip_layout_path(file_id))
 
     def _reserved_bytes(self) -> int:
         return (sum(f.size for f in self._files.values())
@@ -309,6 +323,7 @@ class Store:
             if meta is None:
                 raise _unknown_file()
             self._unlink(meta.path)
+            self.remove_strip(file_id)
             self._save()
 
     def clear(self) -> None:
@@ -317,6 +332,9 @@ class Store:
                 self._unlink(meta.path)
             for up in self._uploads.values():
                 self._unlink(self._part_path(up))
+            for path in self.strips_dir.iterdir():
+                if path.is_file():
+                    self._unlink(path)
             self._files.clear()
             self._uploads.clear()
             self._save()
@@ -328,6 +346,7 @@ class Store:
             for fid, meta in list(self._files.items()):
                 if now - meta.created_at > self.ttl_seconds:
                     self._unlink(meta.path)
+                    self.remove_strip(fid)
                     del self._files[fid]
                     removed += 1
             for uid, up in list(self._uploads.items()):
@@ -347,6 +366,14 @@ class Store:
                             removed += 1
                     except FileNotFoundError:
                         pass
+            # Strips of files that are gone, and half-written ones (not counted as removed).
+            for path in self.strips_dir.iterdir():
+                try:
+                    if (path.is_file() and path.name.split(".", 1)[0] not in self._files
+                            and now - path.stat().st_mtime > self.ttl_seconds):
+                        path.unlink()
+                except FileNotFoundError:
+                    pass
             if removed:
                 self._save()
         return removed

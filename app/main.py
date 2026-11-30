@@ -13,6 +13,7 @@ from app.middleware import RequestGuard
 from app.render.worker import RenderQueue, get_queue
 from app.routes import projects, renders, session, uploads
 from app.storage import Store, get_store
+from app.strip_worker import get_strip_worker
 
 logger = logging.getLogger(__name__)
 
@@ -37,10 +38,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         store = get_store(settings)
         queue = get_queue(settings, store)
+        strips = get_strip_worker(settings, store)
         stop = threading.Event()
         sweeper = threading.Thread(target=_sweep_loop, name="sweeper", daemon=True,
                                    args=(store, queue, stop, SWEEP_INTERVAL_SEC))
         queue.start()
+        strips.start()
         sweeper.start()
         try:
             yield
@@ -48,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stop.set()
             sweeper.join(timeout=5)
             queue.stop()
+            strips.stop()
 
     app = FastAPI(title="studio-render", docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan)
@@ -59,6 +63,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
         allow_credentials=False,
+        expose_headers=["X-Strip-Count", "X-Strip-Interval", "X-Strip-Tile-Width",
+                        "X-Strip-Tile-Height"],
     )
     register_error_handlers(app)
     app.include_router(session.router)

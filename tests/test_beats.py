@@ -54,7 +54,7 @@ def test_cache_reuses_result_and_is_keyed_by_file_identity(tmp_path, monkeypatch
 
 
 def test_cache_is_bounded(tmp_path, monkeypatch):
-    fake = beats_mod.BeatAnalysis([0.0, 1.0, 2.0, 3.0], 60.0, 4.0)
+    fake = beats_mod.BeatAnalysis([0.0, 1.0, 2.0, 3.0], 60.0, 4.0, [0.0] * 400)
     monkeypatch.setattr(beats_mod, "analyze", lambda p: fake)
     beats_mod._cache.clear()
     for i in range(20):

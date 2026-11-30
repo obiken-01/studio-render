@@ -55,6 +55,7 @@ def test_errors_use_the_envelope(client, auth):
     ("POST", "/uploads/up_x/complete"),
     ("DELETE", "/files/up_x"),
     ("GET", "/files/up_x/strip"),
+    ("GET", "/files/up_x/audio"),
     ("DELETE", "/projects/current"),
 ])
 def test_endpoints_require_auth(client, method, url):

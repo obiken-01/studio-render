@@ -15,6 +15,7 @@ MIN_BEATS = 4
 SAMPLE_RATE = 22050
 DECODE_TIMEOUT_SEC = 300
 _CACHE_SIZE = 8
+PEAK_BUCKETS = 400
 
 
 @dataclass
@@ -22,6 +23,26 @@ class BeatAnalysis:
     beats: list[float]
     tempo: float
     duration_sec: float
+    peaks: list[float]
+
+
+def compute_peaks(y, buckets: int = PEAK_BUCKETS) -> list[float]:
+    """Waveform outline: the largest |sample| in each of `buckets` equal time slices, scaled so
+    the loudest slice is 1 (all 0 for silence). Always returns exactly `buckets` values."""
+    import numpy as np
+
+    a = np.abs(np.asarray(y, dtype=np.float32))
+    if a.size == 0:
+        return [0.0] * buckets
+    edges = np.linspace(0, a.size, buckets + 1).astype(int)
+    # A slice is never empty: when there are fewer samples than buckets it takes the nearest one.
+    starts = np.minimum(edges[:-1], a.size - 1)
+    ends = np.maximum(edges[1:], starts + 1)
+    peaks = np.array([a[s:e].max() for s, e in zip(starts, ends, strict=True)], dtype=np.float64)
+    top = peaks.max()
+    if not top > 0:
+        return [0.0] * buckets
+    return [round(float(v), 3) for v in peaks / top]
 
 
 def _tempo(beats: list[float], fallback: float) -> float:
@@ -76,6 +97,7 @@ def analyze(path: Path) -> BeatAnalysis:
         beats=beats,
         tempo=_tempo(beats, float(np.atleast_1d(tempo)[0])),
         duration_sec=round(len(y) / sr, 3),
+        peaks=compute_peaks(y),
     )
 
 

@@ -69,6 +69,19 @@ async def file_strip(file_id: str, strips: StripWorker = Depends(get_strip_worke
                         headers=layout.headers() | {"Cache-Control": "private, max-age=3600"})
 
 
+_AUDIO_TYPES = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav"}
+
+
+@router.get("/files/{file_id}/audio")
+def file_audio(file_id: str, store: Store = Depends(get_store)):
+    meta = store.get_file(file_id)
+    if meta.kind != "audio":
+        raise ApiError(422, "wrong_file_kind", "Only songs can be played.")
+    media_type = _AUDIO_TYPES.get(meta.path.suffix.lower(), "application/octet-stream")
+    return FileResponse(meta.path, media_type=media_type,
+                        headers={"Cache-Control": "private, max-age=3600"})
+
+
 @router.delete("/files/{file_id}")
 def delete_file(file_id: str, store: Store = Depends(get_store)):
     store.delete_file(file_id)

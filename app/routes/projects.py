@@ -23,7 +23,8 @@ def analyze_music(body: AnalyzeRequest, store: Store = Depends(get_store)):
     if meta.kind != "audio":
         raise ApiError(422, "wrong_file_kind", "The chosen file is not a song.")
     a = analyze_cached(meta)
-    return ok({"beats": a.beats, "tempo": a.tempo, "durationSec": a.duration_sec})
+    return ok({"beats": a.beats, "tempo": a.tempo, "durationSec": a.duration_sec,
+               "peaks": a.peaks})
 
 
 @router.post("/projects/draft")

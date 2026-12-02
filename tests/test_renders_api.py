@@ -161,6 +161,7 @@ def test_clear_project_also_clears_renders(client, auth, store, done_job):
     ("POST", "/renders"),
     ("GET", "/renders/rd_x"),
     ("POST", "/renders/rd_x/download-link"),
+    ("POST", "/renders/rd_x/preview-link"),
     ("DELETE", "/renders/rd_x"),
 ])
 def test_render_routes_require_auth(client, method, url):
@@ -174,3 +175,51 @@ def test_lifespan_starts_and_stops_threads(settings):
     with TestClient(create_app(settings)):
         assert ours <= {t.name for t in threading.enumerate()}
     assert not ours & {t.name for t in threading.enumerate()}
+
+
+def _preview(client, auth, job_id):
+    return client.post(f"/renders/{job_id}/preview-link", headers=auth).json()["data"]["url"]
+
+
+def test_preview_link_not_ready(client, auth, running_job):
+    r = client.post(f"/renders/{running_job}/preview-link", headers=auth)
+    assert r.status_code == 409 and r.json()["code"] == "not_ready"
+
+
+def test_preview_serves_video_without_starting_delete_timer(client, auth, queue, done_job):
+    job_id, _ = done_job
+    queue._jobs[job_id].output_path.write_bytes(b"x" * 300)
+    r = client.get(_preview(client, auth, job_id))
+    assert r.status_code == 200 and r.content == b"x" * 300
+    assert r.headers["content-type"] == "video/mp4"
+    assert "attachment" not in r.headers.get("content-disposition", "")
+    assert queue.get(job_id)[0].downloaded_at is None
+
+
+def test_preview_supports_range(client, auth, queue, done_job):
+    job_id, _ = done_job
+    queue._jobs[job_id].output_path.write_bytes(b"x" * 300)
+    r = client.get(_preview(client, auth, job_id), headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206 and len(r.content) == 100
+    assert queue.get(job_id)[0].downloaded_at is None
+
+
+def test_preview_and_download_tokens_are_not_interchangeable(client, auth, done_job):
+    job_id, link = done_job
+    preview = _preview(client, auth, job_id)
+    r = client.get(f"/renders/{job_id}/file?token={preview.split('token=')[1]}")
+    assert r.status_code == 403 and r.json()["code"] == "bad_download_link"
+    r = client.get(f"/renders/{job_id}/preview?token={link.split('token=')[1]}")
+    assert r.status_code == 403 and r.json()["code"] == "bad_download_link"
+    assert client.get(f"/renders/{job_id}/preview").status_code == 403
+
+
+def test_preview_token_lives_an_hour(client, auth, queue, done_job, monkeypatch):
+    job_id, _ = done_job
+    url = _preview(client, auth, job_id)
+    now = time.time()
+    monkeypatch.setattr(queue, "clock", lambda: now + 3500)
+    assert client.get(url).status_code == 200
+    monkeypatch.setattr(queue, "clock", lambda: now + 3601)
+    r = client.get(url)
+    assert r.status_code == 403 and r.json()["code"] == "bad_download_link"

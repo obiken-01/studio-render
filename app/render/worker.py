@@ -25,6 +25,7 @@ from app.storage import Store, get_store
 logger = logging.getLogger(__name__)
 
 DOWNLOAD_TOKEN_TTL_SEC = 300
+PREVIEW_TOKEN_TTL_SEC = 3600
 POST_DOWNLOAD_KEEP_SEC = 900
 MIN_FREE_BYTES = 2 * 1024**3
 RESTARTED = "The service restarted, please render again."
@@ -69,7 +70,8 @@ class RenderQueue:
         self._jobs: dict[str, Job] = {}
         self._pending: deque[tuple[str, EditList]] = deque()
         self._cancels: dict[str, threading.Event] = {}
-        self._tokens: dict[str, tuple[str, float]] = {}  # token -> (job_id, expires_at)
+        # token -> (job_id, expires_at, kind); kind is "download" or "preview"
+        self._tokens: dict[str, tuple[str, float, str]] = {}
         self._thread: threading.Thread | None = None
         self._stopping = False
         self._path = store.data_dir / JOBS_FILE
@@ -191,6 +193,12 @@ class RenderQueue:
             self._remove_files(jid)
 
     def make_download_token(self, job_id: str) -> str:
+        return self._make_token(job_id, "download", DOWNLOAD_TOKEN_TTL_SEC)
+
+    def make_preview_token(self, job_id: str) -> str:
+        return self._make_token(job_id, "preview", PREVIEW_TOKEN_TTL_SEC)
+
+    def _make_token(self, job_id: str, kind: str, ttl: float) -> str:
         now = self.clock()
         with self._lock:
             job = self._jobs.get(job_id)
@@ -200,19 +208,25 @@ class RenderQueue:
                 raise ApiError(409, "not_ready", "This video is not ready to download yet.")
             self._tokens = {t: v for t, v in self._tokens.items() if v[1] > now}
             token = secrets.token_urlsafe(32)
-            self._tokens[token] = (job_id, now + DOWNLOAD_TOKEN_TTL_SEC)
+            self._tokens[token] = (job_id, now + ttl, kind)
             return token
 
     def open_download(self, job_id: str, token: str) -> Path:
+        return self._open(job_id, token, "download")
+
+    def open_preview(self, job_id: str, token: str) -> Path:
+        return self._open(job_id, token, "preview")
+
+    def _open(self, job_id: str, token: str, kind: str) -> Path:
         now = self.clock()
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
                 raise _unknown_render()
             valid = False
-            for t, (jid, expires) in self._tokens.items():
-                if hmac.compare_digest(t.encode(), token.encode()) and jid == job_id \
-                        and expires > now:
+            for t, (jid, expires, tkind) in self._tokens.items():
+                if (hmac.compare_digest(t.encode(), token.encode()) and jid == job_id
+                        and tkind == kind and expires > now):
                     valid = True
             if not valid:
                 raise _bad_link()

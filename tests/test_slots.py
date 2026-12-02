@@ -107,11 +107,34 @@ def _durs(p):
     return [round(s.duration, 3) for s in p.slots]
 
 
-def test_variety_off_matches_default_regression():
-    for pace in ("calm", "medium", "fast"):
-        assert _durs(build_slots(GRID, None, 30, pace, variety=False, seed=7)) == \
-            _durs(build_slots(GRID, None, 30, pace))
-    assert _durs(build_slots(GRID, None, 15, "medium")) == [1.0] * 15
+IRREGULAR = [0.0, 0.5, 1.1, 1.6, 2.4, 3.0, 3.5, 4.3, 5.0, 5.6, 6.2, 7.0, 7.5, 8.2, 9.0, 9.4,
+             10.1, 10.8, 11.3, 12.0, 12.6, 13.4, 14.0, 14.5, 15.3]
+
+
+PINNED = {  # computed from the pre-variety implementation
+    "medium": [1.1, 1.3, 1.1, 1.5, 1.2, 1.3, 1.5, 1.1, 1.2, 1.3, 1.4, 1.3],
+    "calm": [2.4, 2.6, 2.5, 2.6, 2.5, 2.7],
+}
+
+
+def test_variety_off_pinned_output():
+    assert _durs(build_slots(IRREGULAR, None, None, "medium")) == PINNED["medium"]
+    off = build_slots(IRREGULAR, None, None, "calm", variety=False, seed=9)
+    assert _durs(off) == PINNED["calm"]
+
+
+def test_variety_single_long_interval_accepted():
+    beats = [0.0, 1.0, 2.0, 12.0, 13.0, 14.0]
+    off = _durs(build_slots(beats, None, None, "fast"))
+    assert off == [1.0, 1.0, 10.0, 1.0, 1.0]
+    assert _durs(build_slots(beats, None, None, "fast", variety=True, seed=4))[2:3] == [10.0]
+
+
+def test_variety_respects_max_slot_sec_but_not_below_base_shot():
+    p = build_slots(GRID, None, 60, "medium", variety=True, seed=1, max_slot_sec=2.0)
+    assert max(_durs(p)) <= 2.0
+    p = build_slots(GRID, None, 30, "calm", variety=True, seed=1, max_slot_sec=1.0)
+    assert min(_durs(p)[:-1]) == 2.0  # base shot is kept
 
 
 def test_variety_mixes_shot_lengths():
@@ -137,6 +160,8 @@ def test_variety_slow_grid_respects_max_shot():
 
 
 def test_variety_cuts_stay_on_beats():
-    p = build_slots(GRID, None, 30, "fast", variety=True, seed=5)
-    for s in p.slots:
-        assert (s.start / 0.5) == pytest.approx(round(s.start / 0.5), abs=FRAME)
+    from app.editlist import snap
+    offsets = {snap(b - IRREGULAR[0]) for b in IRREGULAR}
+    for pace in ("medium", "calm"):
+        p = build_slots(IRREGULAR, None, None, pace, variety=True, seed=5)
+        assert all(snap(s.start) in offsets for s in p.slots)

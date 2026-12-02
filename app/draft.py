@@ -7,7 +7,7 @@ from app.editlist import ASPECTS, FPS, EditList, Music, Project
 from app.errors import ApiError
 from app.fill import fill_slots
 from app.models import FileMeta
-from app.slots import build_slots, slots_from_template
+from app.slots import MAX_VARIED_SLOT_SEC, build_slots, slots_from_template
 from app.storage import Store
 
 FADE_OUT_SEC = 1.5
@@ -54,8 +54,13 @@ def build_draft(req: DraftRequest, store: Store) -> tuple[EditList, list[str]]:
         plan = slots_from_template(req.template, analysis.beats, req.startSec)
     else:
         length = None if req.length == "all" else req.length
+        # a window needs a clip at least 1 s longer than the shot, so keep varied shots
+        # within the longest clip (the base shot length is unaffected)
+        cap = MAX_VARIED_SLOT_SEC
+        if videos:
+            cap = min(cap, max(v.duration_sec or 0.0 for v in videos) - 1.0)
         plan = build_slots(analysis.beats, req.startSec, length, req.pace,
-                           variety=req.variety, seed=req.seed)
+                           variety=req.variety, seed=req.seed, max_slot_sec=cap)
 
     timeline, fill_warnings = fill_slots(plan.slots, videos, photos, req.seed)
     warnings = list(dict.fromkeys([*plan.warnings, *fill_warnings]))

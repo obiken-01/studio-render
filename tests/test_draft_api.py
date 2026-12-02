@@ -158,3 +158,14 @@ def test_template_ignores_variety(client, auth, uploaded):
     a = _draft(client, auth, uploaded, template=template.model_dump())
     b = _draft(client, auth, uploaded, template=template.model_dump(), variety=True)
     assert a == b
+
+
+@pytest.mark.parametrize("pace", ["calm", "medium"])
+def test_variety_with_short_clips_stays_within_footage(client, auth, store, tmp_path, pace):
+    clips = [_put(store, make_video(tmp_path / f"s{i}.mp4", w=320, h=180, dur=d), "video")
+             for i, d in enumerate((4, 5))]
+    music = _put(store, make_click_track(tmp_path / "m2.wav", bpm=120, dur=40), "audio")
+    u = {"clips": clips, "photos": [], "music": music}
+    el = EditList.model_validate(
+        _draft(client, auth, u, pace=pace, length=30, variety=True)["editList"])
+    assert max(s.durationSec for s in el.timeline) <= 4.0 + 0.1  # longest clip 5 s - 1 s

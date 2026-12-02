@@ -34,7 +34,7 @@ def _start_index(beats: list[float], start_sec: float | None) -> int:
 
 
 def _varied_cuts(
-    beats: list[float], i0: int, i_end: int, per: int, seed: int
+    beats: list[float], i0: int, i_end: int, per: int, seed: int, cap: float
 ) -> list[int] | None:
     """Cut indices with weighted-random shot lengths (multiples of `per` beats).
 
@@ -49,7 +49,7 @@ def _varied_cuts(
         m = rng.choices(mults, weights)[0]
         while True:
             j = min(i + per * m, i_end)
-            if m == 1 or beats[j] - beats[i] <= MAX_VARIED_SLOT_SEC:
+            if m == 1 or beats[j] - beats[i] <= cap:
                 break
             m -= 1
         if m == 1 and beats[j] - beats[i] > MAX_VARIED_SLOT_SEC and per > 1:
@@ -66,6 +66,7 @@ def build_slots(
     pace: Literal["calm", "medium", "fast"],
     variety: bool = False,
     seed: int = 0,
+    max_slot_sec: float = MAX_VARIED_SLOT_SEC,
 ) -> SlotPlan:
     i0 = _start_index(beats, start_sec)
     start = beats[i0]
@@ -88,7 +89,8 @@ def build_slots(
 
     per = PER_PACE[pace]
     while True:
-        cuts = _varied_cuts(beats, i0, i_end, per, seed) if variety else None
+        cap = min(max_slot_sec, MAX_VARIED_SLOT_SEC)
+        cuts = _varied_cuts(beats, i0, i_end, per, seed, cap) if variety else None
         if cuts is not None:
             break
         if not variety:

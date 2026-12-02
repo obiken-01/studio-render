@@ -137,6 +137,15 @@ def test_variety_respects_max_slot_sec_but_not_below_base_shot():
     assert min(_durs(p)[:-1]) == 2.0  # base shot is kept
 
 
+def test_variety_slow_beats_short_clips_match_off_base():
+    beats = [i * 1.5 for i in range(40)]
+    off = _durs(build_slots(beats, None, 30, "calm"))
+    assert max(off) == 3.0
+    for seed in range(10):
+        p = build_slots(beats, None, 30, "calm", variety=True, seed=seed, max_slot_sec=4.0)
+        assert max(_durs(p)) <= 3.0
+
+
 def test_variety_mixes_shot_lengths():
     p = build_slots(GRID, None, 60, "medium", variety=True, seed=1)
     d = _durs(p)

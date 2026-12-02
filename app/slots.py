@@ -52,7 +52,7 @@ def _varied_cuts(
             if m == 1 or beats[j] - beats[i] <= cap:
                 break
             m -= 1
-        if m == 1 and beats[j] - beats[i] > MAX_VARIED_SLOT_SEC and per > 1:
+        if m == 1 and beats[j] - beats[i] > max(cap, MAX_SLOT_SEC) and per > 1:
             return None
         cuts.append(j)
         i = j

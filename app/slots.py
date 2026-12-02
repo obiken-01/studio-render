@@ -1,3 +1,4 @@
+import random
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from typing import Literal
@@ -7,6 +8,8 @@ from app.errors import ApiError
 
 PER_PACE = {"calm": 4, "medium": 2, "fast": 1}
 MAX_SLOT_SEC = 5.0
+VARIETY_WEIGHTS = {1: 50, 2: 25, 3: 15, 4: 10}  # shot length multiplier -> weight
+MAX_VARIED_SLOT_SEC = 8.0
 _EPS = 1e-6
 
 
@@ -30,11 +33,39 @@ def _start_index(beats: list[float], start_sec: float | None) -> int:
     return min(range(len(beats)), key=lambda i: abs(beats[i] - start_sec))
 
 
+def _varied_cuts(
+    beats: list[float], i0: int, i_end: int, per: int, seed: int
+) -> list[int] | None:
+    """Cut indices with weighted-random shot lengths (multiples of `per` beats).
+
+    Returns None when even a one-`per` shot exceeds the cap and `per` can still be halved.
+    """
+    rng = random.Random(seed)
+    mults = list(VARIETY_WEIGHTS)
+    weights = list(VARIETY_WEIGHTS.values())
+    cuts = [i0]
+    i = i0
+    while i < i_end:
+        m = rng.choices(mults, weights)[0]
+        while True:
+            j = min(i + per * m, i_end)
+            if m == 1 or beats[j] - beats[i] <= MAX_VARIED_SLOT_SEC:
+                break
+            m -= 1
+        if m == 1 and beats[j] - beats[i] > MAX_VARIED_SLOT_SEC and per > 1:
+            return None
+        cuts.append(j)
+        i = j
+    return cuts
+
+
 def build_slots(
     beats: list[float],
     start_sec: float | None,
     length_sec: float | None,
     pace: Literal["calm", "medium", "fast"],
+    variety: bool = False,
+    seed: int = 0,
 ) -> SlotPlan:
     i0 = _start_index(beats, start_sec)
     start = beats[i0]
@@ -57,10 +88,14 @@ def build_slots(
 
     per = PER_PACE[pace]
     while True:
-        cuts = list(range(i0, i_end, per)) + [i_end]  # spare beats form a shorter last slot
-        if per == 1 or all(beats[b] - beats[a] <= MAX_SLOT_SEC
-                           for a, b in zip(cuts, cuts[1:], strict=False)):
+        cuts = _varied_cuts(beats, i0, i_end, per, seed) if variety else None
+        if cuts is not None:
             break
+        if not variety:
+            cuts = list(range(i0, i_end, per)) + [i_end]  # spare beats form a shorter last slot
+            if per == 1 or all(beats[b] - beats[a] <= MAX_SLOT_SEC
+                               for a, b in zip(cuts, cuts[1:], strict=False)):
+                break
         per //= 2
 
     times = [0.0]

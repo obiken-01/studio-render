@@ -99,3 +99,44 @@ def test_duplicate_beats_never_make_empty_slots():
         assert all(s.duration > 0 for s in p.slots)
         assert p.slots[0].start == 0
         assert sum(s.duration for s in p.slots) == pytest.approx(3.0, abs=FRAME)
+
+
+# --- shot-length variety ---
+
+def _durs(p):
+    return [round(s.duration, 3) for s in p.slots]
+
+
+def test_variety_off_matches_default_regression():
+    for pace in ("calm", "medium", "fast"):
+        assert _durs(build_slots(GRID, None, 30, pace, variety=False, seed=7)) == \
+            _durs(build_slots(GRID, None, 30, pace))
+    assert _durs(build_slots(GRID, None, 15, "medium")) == [1.0] * 15
+
+
+def test_variety_mixes_shot_lengths():
+    p = build_slots(GRID, None, 60, "medium", variety=True, seed=1)
+    d = _durs(p)
+    assert all(x in (1.0, 2.0, 3.0, 4.0) for x in d[:-1])
+    assert d[-1] <= 4.0 + FRAME
+    assert len(set(d)) >= 2
+    assert max(d) <= 8.0
+    assert sum(d) == pytest.approx(60.0, abs=0.1)
+
+
+def test_variety_is_deterministic_per_seed():
+    a = _durs(build_slots(GRID, None, 60, "medium", variety=True, seed=1))
+    assert a == _durs(build_slots(GRID, None, 60, "medium", variety=True, seed=1))
+    assert a != _durs(build_slots(GRID, None, 60, "medium", variety=True, seed=2))
+
+
+def test_variety_slow_grid_respects_max_shot():
+    slow = [i * 3.0 for i in range(40)]
+    p = build_slots(slow, None, 60, "calm", variety=True, seed=3)
+    assert max(_durs(p)) <= 8.0
+
+
+def test_variety_cuts_stay_on_beats():
+    p = build_slots(GRID, None, 30, "fast", variety=True, seed=5)
+    for s in p.slots:
+        assert (s.start / 0.5) == pytest.approx(round(s.start / 0.5), abs=FRAME)

@@ -24,6 +24,7 @@ class DraftRequest(BaseModel):
     startSec: float | None = Field(default=None, ge=0)
     audioMode: Literal["music", "silent"]
     seed: int
+    variety: bool = False
     template: EditList | None = None
 
 
@@ -53,7 +54,8 @@ def build_draft(req: DraftRequest, store: Store) -> tuple[EditList, list[str]]:
         plan = slots_from_template(req.template, analysis.beats, req.startSec)
     else:
         length = None if req.length == "all" else req.length
-        plan = build_slots(analysis.beats, req.startSec, length, req.pace)
+        plan = build_slots(analysis.beats, req.startSec, length, req.pace,
+                           variety=req.variety, seed=req.seed)
 
     timeline, fill_warnings = fill_slots(plan.slots, videos, photos, req.seed)
     warnings = list(dict.fromkeys([*plan.warnings, *fill_warnings]))

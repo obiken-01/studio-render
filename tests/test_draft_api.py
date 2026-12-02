@@ -134,3 +134,27 @@ def test_analyze_rejects_non_audio(client, auth, uploaded):
 def test_routes_require_user(client, uploaded):
     assert client.post("/projects/draft", json=_body(uploaded)).status_code == 401
     assert client.post("/projects/analyze", json={"musicFileId": "x"}).status_code == 401
+
+
+def test_draft_variety_mixes_durations(client, auth, store, uploaded):
+    el = EditList.model_validate(
+        _draft(client, auth, uploaded, length="all", pace="fast", variety=True)["editList"])
+    validate_for_render(el, store.files())
+    assert len({round(s.durationSec, 2) for s in el.timeline}) >= 2
+
+
+def test_draft_variety_default_is_off(client, auth, uploaded):
+    default = _draft(client, auth, uploaded, length="all", pace="fast")
+    assert default == _draft(client, auth, uploaded, length="all", pace="fast", variety=False)
+    assert default != _draft(client, auth, uploaded, length="all", pace="fast", variety=True)
+
+
+def test_template_ignores_variety(client, auth, uploaded):
+    template = EditList(
+        version=1, project=Project(aspect="9:16", width=1080, height=1920, fps=30),
+        music=Music(fileId="old", startSec=0, endSec=4.0), audioMode="music",
+        timeline=[EmptySegment(type="empty", slotStartSec=t, durationSec=d)
+                  for t, d in ((0.0, 1.0), (1.0, 2.0), (3.0, 1.0))])
+    a = _draft(client, auth, uploaded, template=template.model_dump())
+    b = _draft(client, auth, uploaded, template=template.model_dump(), variety=True)
+    assert a == b

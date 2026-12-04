@@ -5,6 +5,7 @@ from app.editlist import FPS, XFADE_FRAMES, PhotoSegment, VideoSegment
 from app.models import FileMeta
 from app.render.crop import cover_crop
 from app.render.ffmpeg import INPUT_PROTOCOLS
+from app.render.logo import logo_filter
 
 # A crossfade overlaps two segments by XFADE_FRAMES (defined with the validation rules), so
 # the segment before it is rendered that many frames longer to keep the total length unchanged.
@@ -24,13 +25,24 @@ def segment_frames(seg) -> int:
     return base_frames(seg) + extra
 
 
-def video_args(seg: VideoSegment, meta: FileMeta, out_w: int, out_h: int, out: Path) -> list[str]:
+def _filters(stream: str | None, vf: str, logo: Path | None, out_w: int, out_h: int
+             ) -> list[str]:
+    """`-vf` for a plain shot; with a logo, a filter_complex that also reads `logo` as input 1.
+    `stream` is the input stream to map (None: ffmpeg's default, the only video stream)."""
+    if logo is None:
+        return [*(["-map", stream] if stream else []), "-vf", vf]
+    graph = f"[{stream or '0:v'}]{vf}[src];" + logo_filter("src", 1, out_w, out_h)
+    return [*INPUT_PROTOCOLS, "-i", str(logo), "-filter_complex", graph, "-map", "[v]"]
+
+
+def video_args(seg: VideoSegment, meta: FileMeta, out_w: int, out_h: int, out: Path,
+               logo: Path | None = None) -> list[str]:
     sw, sh, x, y = cover_crop(meta.width, meta.height, out_w, out_h,
                               seg.crop.focusX, seg.crop.focusY)
     vf = f"scale={sw}:{sh},crop={out_w}:{out_h}:{x}:{y},fps={FPS},setsar=1,format=yuv420p"
     # `0:V:0` is the first video stream that is not a cover picture: the one the probe measured.
     return [*INPUT_PROTOCOLS, "-ss", f"{seg.source.inSec:.6f}", "-i", str(meta.path),
-            "-map", "0:V:0", "-vf", vf, "-an",
+            *_filters("0:V:0", vf, logo, out_w, out_h), "-an",
             "-frames:v", str(segment_frames(seg)), *_ENCODE, str(out)]
 
 
@@ -49,7 +61,7 @@ def _motion_exprs(kind: str, frames: int) -> tuple[str, str, str]:
 
 
 def photo_args(seg: PhotoSegment, image: Path, img_w: int, img_h: int,
-               out_w: int, out_h: int, out: Path) -> list[str]:
+               out_w: int, out_h: int, out: Path, logo: Path | None = None) -> list[str]:
     """`image` is an upright (EXIF already applied) picture of size img_w x img_h."""
     frames = segment_frames(seg)
     # Work at twice the output size so zoompan's whole-pixel steps do not show as jitter.
@@ -59,5 +71,7 @@ def photo_args(seg: PhotoSegment, image: Path, img_w: int, img_h: int,
     vf = (f"scale={sw}:{sh},crop={out_w * 2}:{out_h * 2}:{x}:{y},"
           f"zoompan=z='{z}':x='{zx}':y='{zy}':d={frames}:s={out_w}x{out_h}:fps={FPS},"
           f"setsar=1,format=yuv420p")
-    return [*INPUT_PROTOCOLS, "-loop", "1", "-i", str(image), "-vf", vf, "-an",
+    # -loop 1 sits before the photo's -i, so it loops the photo only, never the logo.
+    return [*INPUT_PROTOCOLS, "-loop", "1", "-i", str(image),
+            *_filters(None, vf, logo, out_w, out_h), "-an",
             "-frames:v", str(frames), *_ENCODE, str(out)]

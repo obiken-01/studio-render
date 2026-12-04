@@ -283,3 +283,79 @@ def test_failed_render_leaves_no_output(tmp_path, files):
         render_edit_list(EditList.model_validate(d), files, out, tmp_path / "work",
                          lambda f: None, cancel, 300.0)
     assert not out.exists()
+
+
+def _frames_rgb(path, x, y, w, h):
+    """Every frame of the region (x, y, w, h) of `path` as an (n, h, w, 3) uint8 array."""
+    import subprocess
+
+    import numpy as np
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(path), "-vf", f"format=rgb24,crop={w}:{h}:{x}:{y}",
+         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+        check=True, capture_output=True).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3).astype(np.int16)
+
+
+def _sub(tmp_path, name):
+    d = tmp_path / name
+    d.mkdir()
+    return d
+
+
+def _logo_geometry(out_w, out_h):
+    from app.render.logo import logo_box, logo_size
+    return logo_box(out_w, out_h, *logo_size())
+
+
+def _opaque_logo_point(w, h, r=10):
+    """A point well inside an opaque, flat part of the logo scaled to w x h."""
+    import numpy as np
+    from PIL import Image
+
+    from app.render.logo import LOGO_PATH
+    with Image.open(LOGO_PATH) as im:
+        a = np.asarray(im.convert("RGBA").resize((w, h), Image.LANCZOS)).astype(np.int16)
+    for py in range(r, h - r):
+        for px in range(r, w - r):
+            win = a[py - r:py + r + 1, px - r:px + r + 1]
+            if win[..., 3].min() >= 250 and np.ptp(win[..., :3]) <= 6:
+                return px, py, a[py, px, :3]
+    raise AssertionError("no flat opaque area in the logo")
+
+
+def test_logo_changes_only_its_corner(tmp_path, files):
+    import numpy as np
+
+    base = el_dict("9:16", "silent", [vseg(0.0, 1.0, 0.0)], 1.0)
+    off = run(_sub(tmp_path, "off"), files, base)
+    on = run(_sub(tmp_path, "on"), files, {**base, "logo": True})
+    a = _frames_rgb(off, 0, 0, 1080, 1920)[15]
+    b = _frames_rgb(on, 0, 0, 1080, 1920)[15]
+    w, h, x, y = _logo_geometry(1080, 1920)
+    inside = abs(a[y:y + h, x:x + w] - b[y:y + h, x:x + w]).mean()
+    assert inside > 20
+    # Away from the logo and its shadow the pictures match (up to codec noise).
+    m = 40
+    mask = np.ones(a.shape[:2], bool)
+    mask[y - m:y + h + m, x - m:x + w + m] = False
+    assert abs(a - b)[mask].mean() < 1.0
+
+
+def test_logo_is_steady_across_a_crossfade(tmp_path, files):
+    import numpy as np
+
+    from app.render.logo import OPACITY, SHADOW_ALPHA
+    tl = [pseg(0.0, 1.0, "zoom_in", "crossfade"), vseg(1.0, 1.0, 0.0)]
+    base = el_dict("9:16", "silent", tl, 2.0)
+    off = run(_sub(tmp_path, "off"), files, base)
+    on = run(_sub(tmp_path, "on"), files, {**base, "logo": True})
+    assert int(streams(ffprobe_json(on), "video")[0]["nb_frames"]) == 60
+    w, h, x, y = _logo_geometry(1080, 1920)
+    px, py, colour = _opaque_logo_point(w, h)
+    bg = _frames_rgb(off, x + px, y + py, 1, 1)[:, 0, 0]
+    got = _frames_rgb(on, x + px, y + py, 1, 1)[:, 0, 0]
+    assert len(got) == 60
+    # Logo at 85 % over the picture, which is darkened by the shadow under the logo.
+    want = OPACITY * colour + (1 - OPACITY) * (1 - SHADOW_ALPHA) * bg
+    assert np.abs(got - want).max() < 10, (got, want)

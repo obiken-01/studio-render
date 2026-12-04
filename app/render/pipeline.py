@@ -9,6 +9,7 @@ from app.editlist import FPS, EditList
 from app.models import FileMeta
 from app.render.assemble import assemble
 from app.render.ffmpeg import RenderError, run_ffmpeg
+from app.render.logo import LOGO_PATH
 from app.render.segments import photo_args, segment_frames, video_args
 
 logger = logging.getLogger(__name__)
@@ -62,16 +63,18 @@ def _render(el, files, out_path, workdir, report, cancel, deadline) -> None:
     if any(seg.type == "empty" for seg in el.timeline):
         raise RenderError(FAILED)
 
+    logo = LOGO_PATH if el.logo else None
     parts: list[Path] = []
     frames: list[int] = []
     for i, seg in enumerate(el.timeline):
         part = workdir / f"seg_{i:03d}.mp4"
         meta = files[seg.source.fileId]
         if seg.type == "video":
-            args = video_args(seg, meta, out_w, out_h, part)
+            args = video_args(seg, meta, out_w, out_h, part, logo)
         else:
             # Photos are stored as upright RGB JPEGs at upload, so ffmpeg reads them directly.
-            args = photo_args(seg, meta.path, meta.width, meta.height, out_w, out_h, part)
+            args = photo_args(seg, meta.path, meta.width, meta.height, out_w, out_h, part,
+                              logo)
         nframes = segment_frames(seg)
         run_ffmpeg(args, nframes / FPS,
                    lambda f, i=i: report(0.9 * (i + f) / n), cancel, deadline)

@@ -97,6 +97,8 @@ class EditList(_Strict):
     music: Music
     audioMode: Literal["music", "silent"]
     timeline: list[Segment] = Field(min_length=1, max_length=MAX_SEGMENTS)
+    # Draw the Ralphy logo in the lower right of every frame. Off for older clients.
+    logo: bool = False
 
 
 def _err(code: str, message: str, details: dict | None = None) -> ApiError:

@@ -29,7 +29,7 @@ def _meta():
 
 
 def test_logo_box_portrait():
-    assert logo_box(1080, 1920, 512, 512) == (154, 154, 878, 1286)
+    assert logo_box(1080, 1920, 512, 512) == (154, 154, 878, 1094)
 
 
 def test_logo_box_landscape():

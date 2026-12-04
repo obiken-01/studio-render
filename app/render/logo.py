@@ -7,7 +7,7 @@ from PIL import Image
 LOGO_PATH = Path(__file__).resolve().parent.parent / "assets" / "ralphy-logo.png"
 
 MARGIN = 48          # px from the right edge (and from the bottom, except 9:16)
-TALL_BOTTOM = 0.75   # 9:16: the logo's bottom edge sits at this fraction of the height
+TALL_BOTTOM = 0.65   # 9:16: logo bottom at this fraction of the height (Reels safe zone)
 OPACITY = 0.85
 SHADOW_ALPHA = 0.6   # strength of the dark copy behind the logo
 
@@ -24,7 +24,7 @@ def logo_box(out_w: int, out_h: int, logo_w: int, logo_h: int) -> tuple[int, int
     h = round(w * logo_h / logo_w)
     x = out_w - MARGIN - w
     # 9:16 is the only shape taller than 3:2; there the bottom of the frame is kept clear
-    # for platform captions, so the logo sits higher.
+    # for platform captions and the Reels buttons (bottom 35 %), so the logo sits higher.
     bottom = round(out_h * TALL_BOTTOM) if out_h * 2 > out_w * 3 else out_h - MARGIN
     return w, h, x, bottom - h
 

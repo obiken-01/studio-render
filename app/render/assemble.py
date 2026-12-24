@@ -6,6 +6,7 @@ from pathlib import Path
 from app.editlist import FPS, XFADE_FRAMES, XFADE_SEC, EditList
 from app.models import FileMeta
 from app.render.ffmpeg import INPUT_PROTOCOLS, run_ffmpeg
+from app.render.outro import outro_filter, outro_input
 
 _TB = "1/15360"
 
@@ -61,8 +62,16 @@ def assemble(el: EditList, parts: list[Path], frames: list[int], music: FileMeta
         args += [*INPUT_PROTOCOLS, "-ss", f"{el.music.startSec:.6f}", "-t", f"{dur:.6f}",
                  "-i", str(music.path)]
 
-    if crossfades:
-        graph, label = _filter_graph(el, frames)
+    body_inputs = len(parts) if crossfades else 1
+    if el.outro != "off":
+        args += outro_input(el)  # last, so the music keeps its input number
+
+    if crossfades or el.outro != "off":
+        graph, label = _filter_graph(el, frames) if crossfades else ("", "0:v")
+        if el.outro != "off":
+            index = body_inputs + (music is not None)
+            graph = ";".join(filter(None, [graph, outro_filter(el, label, index)]))
+            label = "v"
         args += ["-filter_complex", graph, "-map", f"[{label}]",
                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
     else:
@@ -72,7 +81,7 @@ def assemble(el: EditList, parts: list[Path], frames: list[int], music: FileMeta
         fade = min(el.music.fadeOutSec, dur)
         if fade > 0:
             args += ["-af", f"afade=t=out:st={dur - fade:.6f}:d={fade:.6f}"]
-        args += ["-map", f"{len(parts) if crossfades else 1}:a:0",
+        args += ["-map", f"{body_inputs}:a:0",
                  "-c:a", "aac", "-b:a", "192k", "-shortest"]
     else:
         args += ["-an"]

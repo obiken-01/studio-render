@@ -15,6 +15,7 @@ XFADE_FRAMES = 4
 XFADE_SEC = XFADE_FRAMES / FPS
 CONTIGUITY_TOL = 0.001
 MAX_SEGMENTS = 600
+OUTRO_FRAMES = 180  # every file in assets/outro is exactly 6 s at 30 fps
 MAX_BEATS = 5000
 
 
@@ -99,6 +100,8 @@ class EditList(_Strict):
     timeline: list[Segment] = Field(min_length=1, max_length=MAX_SEGMENTS)
     # Draw the Ralphy logo in the lower right of every frame. Off for older clients.
     logo: bool = False
+    # Draw the @lakbayOksi outro over the last six seconds. Off for older clients.
+    outro: Literal["off", "footage", "card"] = "off"
 
 
 def _err(code: str, message: str, details: dict | None = None) -> ApiError:
@@ -167,6 +170,15 @@ def validate_for_render(el: EditList, files: Mapping[str, FileMeta]) -> None:
         )
 
     validate_structure(el)
+
+    total_frames = sum(round(s.durationSec * FPS) for s in el.timeline)
+    if el.outro != "off" and total_frames < OUTRO_FRAMES:
+        raise _err(
+            "outro_too_long",
+            "The video is shorter than the 6 second outro. Turn the outro off or make "
+            "a longer video.",
+            {"videoSec": round(total_frames / FPS, 3), "outroSec": OUTRO_FRAMES / FPS},
+        )
 
     for i, seg in enumerate(el.timeline):
         label = f"Slot {i + 1}"

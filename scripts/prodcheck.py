@@ -3,8 +3,9 @@
     docker run --rm studio-render python scripts/prodcheck.py
 
 It makes a short click track as wav, mp3 and m4a, runs the real beat analysis on each, and
-encodes one second of H.264 video into the data dir. It prints one line per check and exits
-non-zero if any check fails. It needs no secrets and starts no server.
+encodes one second of H.264 video into the data dir. It also decodes a frame of the outro and
+checks that its transparency survives. It prints one line per check and exits non-zero if any
+check fails. It needs no secrets and starts no server.
 """
 import os
 import shutil
@@ -78,6 +79,24 @@ def main() -> int:
         return f"{out.stat().st_size} bytes ({codec})"
 
     check("libx264 encode into the data dir", encode)
+
+    def outro_alpha() -> str:
+        from app.render.outro import outro_path
+
+        # The first frame's alpha plane, one byte per pixel. ffmpeg's default vp9 decoder drops
+        # the alpha without an error, which would come out here as 255 everywhere.
+        alpha = subprocess.run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-c:v", "libvpx-vp9",
+             "-i", str(outro_path("footage", "9:16")), "-frames:v", "1",
+             "-vf", "format=yuva420p,alphaextract,format=gray", "-f", "rawvideo", "-"],
+            check=True, capture_output=True, timeout=120).stdout
+        if len(alpha) != 1080 * 1920:
+            raise AssertionError(f"unexpected frame size: {len(alpha)} bytes")
+        if min(alpha) == 255:
+            raise AssertionError("the decoded frame has no transparency")
+        return f"alpha {min(alpha)} to {max(alpha)}"
+
+    check("outro decodes with alpha (libvpx-vp9)", outro_alpha)
 
     shutil.rmtree(work, ignore_errors=True)
     for name, ok, detail in results:

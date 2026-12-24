@@ -29,18 +29,20 @@ def logo_box(out_w: int, out_h: int, logo_w: int, logo_h: int) -> tuple[int, int
     return w, h, x, bottom - h
 
 
-def logo_filter(src: str, logo_input: int, out_w: int, out_h: int) -> str:
+def logo_filter(src: str, logo_input: int, out_w: int, out_h: int,
+                hide_from: float | None = None) -> str:
     """A filter_complex that draws the logo (input `logo_input`) over the stream labelled
-    `src` and ends in the label `[v]` as yuv420p."""
+    `src` and ends in the label `[v]` as yuv420p. From `hide_from` seconds on it is not drawn."""
     w, h, x, y = logo_box(out_w, out_h, *logo_size())
     sigma = max(2, round(w / 40))
     pad = 3 * sigma               # room for the blur so the shadow is not cut off square
     off = max(1, round(w / 60))   # the shadow falls a little down and to the right
+    until = "" if hide_from is None else f":enable='lt(t,{hide_from:.6f})'"
     return (
         f"[{logo_input}:v]scale={w}:{h},format=rgba,split[lg][sh];"
         f"[sh]pad={w + 2 * pad}:{h + 2 * pad}:{pad}:{pad}:color=black@0,"
         f"colorchannelmixer=rr=0:gg=0:bb=0:aa={SHADOW_ALPHA},gblur=sigma={sigma}[shadow];"
         f"[lg]colorchannelmixer=aa={OPACITY}[logo];"
-        f"[{src}][shadow]overlay={x - pad + off}:{y - pad + off}[base];"
-        f"[base][logo]overlay={x}:{y},format=yuv420p[v]"
+        f"[{src}][shadow]overlay={x - pad + off}:{y - pad + off}{until}[base];"
+        f"[base][logo]overlay={x}:{y}{until},format=yuv420p[v]"
     )

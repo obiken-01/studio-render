@@ -188,13 +188,13 @@ def test_focus_out_of_range_rejected():
         EditList.model_validate(d)
 
 
-def test_silent_mode_still_requires_music_block():
+def test_only_music_mode_requires_music_block():
     d = good()
-    d["audioMode"] = "silent"
-    validate_for_render(EditList.model_validate(d), FILES)
     del d["music"]
+    for mode in ("silent", "clips"):
+        validate_for_render(EditList.model_validate({**d, "audioMode": mode}), FILES)
     with pytest.raises(ValidationError):
-        EditList.model_validate(d)
+        EditList.model_validate({**d, "audioMode": "music"})
 
 
 def test_empty_music_file_id_ok_at_model_level():

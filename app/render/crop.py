@@ -6,6 +6,17 @@ def _even_up(value: float) -> int:
     return n + (n % 2)
 
 
+def contain_pad(src_w: int, src_h: int, out_w: int, out_h: int) -> tuple[int, int, int, int]:
+    """Scale so the whole source fits inside the output, centred.
+
+    Returns (scaled_w, scaled_h, x, y), all even so the colour planes line up.
+    """
+    s = min(out_w / src_w, out_h / src_h)
+    sw = min(max(round(src_w * s / 2) * 2, 2), out_w)
+    sh = min(max(round(src_h * s / 2) * 2, 2), out_h)
+    return sw, sh, (out_w - sw) // 4 * 2, (out_h - sh) // 4 * 2
+
+
 def cover_crop(src_w: int, src_h: int, out_w: int, out_h: int,
                focus_x: float, focus_y: float) -> tuple[int, int, int, int]:
     """Scale so the source covers the output, then crop around the focus point.

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from app.editlist import FPS, XFADE_FRAMES, PhotoSegment, VideoSegment
 from app.models import FileMeta
-from app.render.crop import cover_crop
+from app.render.crop import contain_pad, cover_crop
 from app.render.ffmpeg import INPUT_PROTOCOLS
 from app.render.logo import logo_filter
 
@@ -45,10 +45,18 @@ def _filters(stream: str | None, vf: str, logo: Path | None, out_w: int, out_h: 
 
 def video_args(seg: VideoSegment, meta: FileMeta, out_w: int, out_h: int, out: Path,
                logo: Path | None = None, logo_until: float | None = None,
-               same_color: bool = False) -> list[str]:
-    sw, sh, x, y = cover_crop(meta.width, meta.height, out_w, out_h,
-                              seg.crop.focusX, seg.crop.focusY)
-    vf = f"scale={sw}:{sh},crop={out_w}:{out_h}:{x}:{y},fps={FPS},setsar=1,format=yuv420p"
+               same_color: bool = False, hold: bool = False) -> list[str]:
+    """`hold` makes the shot exactly as long as asked and in step with its own sound: a picture
+    that starts late or ends early is filled with its first or last frame."""
+    if seg.fit == "bars":
+        sw, sh, x, y = contain_pad(meta.width, meta.height, out_w, out_h)
+        size = f"scale={sw}:{sh},pad={out_w}:{out_h}:{x}:{y}:black"
+    else:
+        sw, sh, x, y = cover_crop(meta.width, meta.height, out_w, out_h,
+                                  seg.crop.focusX, seg.crop.focusY)
+        size = f"scale={sw}:{sh},crop={out_w}:{out_h}:{x}:{y}"
+    rate = f"fps={FPS}:start_time=0,tpad=stop=-1:stop_mode=clone" if hold else f"fps={FPS}"
+    vf = f"{size},{rate},setsar=1,format=yuv420p"
     if same_color:
         vf += _SAME_COLOR
     # `0:V:0` is the first video stream that is not a cover picture: the one the probe measured.

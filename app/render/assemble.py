@@ -1,4 +1,4 @@
-"""Stage 2: join the normalised segments and add the music."""
+"""Stage 2: join the normalised segments and add the music or the clips' own sound."""
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -43,7 +43,9 @@ def _filter_graph(el: EditList, frames: list[int]) -> tuple[str, str]:
 
 def assemble(el: EditList, parts: list[Path], frames: list[int], music: FileMeta | None,
              out_path: Path, workdir: Path, on_progress: Callable[[float], None],
-             cancel: threading.Event, deadline: float) -> None:
+             cancel: threading.Event, deadline: float,
+             sounds: list[Path] | None = None) -> None:
+    """`sounds` is one wav per segment (the clips' own sound); it is not used with `music`."""
     crossfades = any(s.transitionOut == "crossfade" for s in el.timeline[:-1])
     total_frames = sum(round(s.durationSec * FPS) or 1 for s in el.timeline)
     total_sec = total_frames / FPS
@@ -61,15 +63,19 @@ def assemble(el: EditList, parts: list[Path], frames: list[int], music: FileMeta
         dur = el.music.endSec - el.music.startSec
         args += [*INPUT_PROTOCOLS, "-ss", f"{el.music.startSec:.6f}", "-t", f"{dur:.6f}",
                  "-i", str(music.path)]
+    elif sounds:
+        sound_list = workdir / "sound.txt"
+        _concat_list(sounds, sound_list)
+        args += [*INPUT_PROTOCOLS, "-f", "concat", "-safe", "0", "-i", str(sound_list)]
 
     body_inputs = len(parts) if crossfades else 1
     if el.outro != "off":
-        args += outro_input(el)  # last, so the music keeps its input number
+        args += outro_input(el)  # last, so the sound keeps its input number
 
     if crossfades or el.outro != "off":
         graph, label = _filter_graph(el, frames) if crossfades else ("", "0:v")
         if el.outro != "off":
-            index = body_inputs + (music is not None)
+            index = body_inputs + (music is not None or bool(sounds))
             graph = ";".join(filter(None, [graph, outro_filter(el, label, index)]))
             label = "v"
         args += ["-filter_complex", graph, "-map", f"[{label}]",
@@ -83,6 +89,8 @@ def assemble(el: EditList, parts: list[Path], frames: list[int], music: FileMeta
             args += ["-af", f"afade=t=out:st={dur - fade:.6f}:d={fade:.6f}"]
         args += ["-map", f"{body_inputs}:a:0",
                  "-c:a", "aac", "-b:a", "192k", "-shortest"]
+    elif sounds:
+        args += ["-map", f"{body_inputs}:a:0", "-c:a", "aac", "-b:a", "192k"]
     else:
         args += ["-an"]
 

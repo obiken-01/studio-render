@@ -6,7 +6,7 @@ from pathlib import Path
 from app.editlist import FPS, XFADE_FRAMES, XFADE_SEC, EditList
 from app.models import FileMeta
 from app.render.ffmpeg import INPUT_PROTOCOLS, run_ffmpeg
-from app.render.outro import outro_filter, outro_input
+from app.render.outro import outro_filter, outro_input, tail_frames
 
 _TB = "1/15360"
 
@@ -47,7 +47,7 @@ def assemble(el: EditList, parts: list[Path], frames: list[int], music: FileMeta
              sounds: list[Path] | None = None) -> None:
     """`sounds` is one wav per segment (the clips' own sound); it is not used with `music`."""
     crossfades = any(s.transitionOut == "crossfade" for s in el.timeline[:-1])
-    total_frames = sum(round(s.durationSec * FPS) or 1 for s in el.timeline)
+    total_frames = sum(round(s.durationSec * FPS) or 1 for s in el.timeline) + tail_frames(el)
     total_sec = total_frames / FPS
 
     args: list[str] = []

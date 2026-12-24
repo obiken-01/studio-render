@@ -1,4 +1,4 @@
-"""The @lakbayOksi outro drawn over the last six seconds of the finished video."""
+"""The @lakbayOksi outro: over the last six seconds of the video, or after it has ended."""
 from pathlib import Path
 
 from app.editlist import FPS, OUTRO_FRAMES, EditList
@@ -17,7 +17,13 @@ def outro_start_frame(el: EditList) -> int | None:
     """The output frame the outro starts on, or None when it is off."""
     if el.outro == "off":
         return None
-    return sum(round(s.durationSec * FPS) or 1 for s in el.timeline) - OUTRO_FRAMES
+    video = sum(round(s.durationSec * FPS) or 1 for s in el.timeline)
+    return video + tail_frames(el) - OUTRO_FRAMES
+
+
+def tail_frames(el: EditList) -> int:
+    """Frames the last shot is held for, so an outro that plays after the video has a picture."""
+    return OUTRO_FRAMES if el.outro != "off" and el.outroAt == "after" else 0
 
 
 def outro_input(el: EditList) -> list[str]:

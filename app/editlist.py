@@ -106,11 +106,16 @@ class EditList(_Strict):
     logo: bool = False
     # Draw the @lakbayOksi outro over the last six seconds. Off for older clients.
     outro: Literal["off", "footage", "card"] = "off"
+    # "after" plays the outro once the video has ended, over its frozen last frame, which makes
+    # the video six seconds longer. Not for videos cut to a song.
+    outroAt: Literal["over", "after"] = "over"
 
     @model_validator(mode="after")
     def _music_mode_has_music(self):
         if self.audioMode == "music" and self.music is None:
             raise ValueError("audioMode music needs a song")
+        if self.audioMode == "music" and self.outroAt == "after":
+            raise ValueError("outroAt after cannot be used with audioMode music")
         return self
 
 
@@ -183,7 +188,7 @@ def validate_for_render(el: EditList, files: Mapping[str, FileMeta]) -> None:
     validate_structure(el)
 
     total_frames = sum(round(s.durationSec * FPS) for s in el.timeline)
-    if el.outro != "off" and total_frames < OUTRO_FRAMES:
+    if el.outro != "off" and el.outroAt == "over" and total_frames < OUTRO_FRAMES:
         raise _err(
             "outro_too_long",
             "The video is shorter than the 6 second outro. Turn the outro off or make "

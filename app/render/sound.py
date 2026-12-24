@@ -31,14 +31,17 @@ def sound_stream(path: Path) -> int | None:
                  if s.get("codec_name") not in (None, "none", "unknown")), None)
 
 
-def sound_args(seg, meta: FileMeta, stream: int | None, out: Path) -> list[str]:
-    """Silence when `stream` is None. Sound that starts late or ends early is filled up."""
+def sound_args(seg, meta: FileMeta, stream: int | None, out: Path, tail: int = 0) -> list[str]:
+    """Silence when `stream` is None. Sound that starts late or ends early is filled up, and
+    `tail` frames of silence follow it."""
     if stream is None:
         source = ["-f", "lavfi", "-i", f"anullsrc=r={RATE}:cl=stereo", "-map", "0:a"]
     else:
         source = [*INPUT_PROTOCOLS, "-ss", f"{seg.source.inSec:.6f}", "-i", str(meta.path),
                   "-map", f"0:{stream}"]
-    samples = base_frames(seg) * RATE // FPS
+    per_frame = RATE // FPS
+    samples = base_frames(seg) * per_frame
     af = (f"aresample={RATE}:async=1:first_pts=0,"
-          f"aformat=sample_fmts=s16:channel_layouts=stereo,apad,atrim=end_sample={samples}")
+          f"aformat=sample_fmts=s16:channel_layouts=stereo,"
+          f"atrim=end_sample={samples},apad,atrim=end_sample={samples + tail * per_frame}")
     return [*source, "-vn", "-af", af, "-c:a", "pcm_s16le", str(out)]

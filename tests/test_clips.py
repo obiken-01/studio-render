@@ -3,7 +3,7 @@ import array
 import subprocess
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 from pydantic import ValidationError
 
 from app.editlist import EditList, validate_for_render
@@ -146,6 +146,59 @@ def test_bars_show_the_whole_picture(tmp_path, files):
     assert img.size == (1080, 1920)
     assert max(img.getpixel((540, 300))) < 8 and max(img.getpixel((540, 1600))) < 8
     assert max(img.getpixel((540, 960))) > 40
+
+
+def _shot(video, sec, out):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(sec), "-i", str(video),
+                    "-frames:v", "1", str(out)], check=True)
+    return Image.open(out).convert("RGB")
+
+
+def _apart(a, b):
+    return max(ImageStat.Stat(ImageChops.difference(a, b)).mean)
+
+
+@pytest.mark.parametrize("mode", ["clips", "silent"])
+@pytest.mark.parametrize("outro", ["footage", "card"])
+def test_outro_after_the_end(tmp_path, files, outro, mode):
+    # Trimmed, so the frozen frame must be the last one used and not later footage or sound.
+    d = _clips([vseg(0, 1, 0, "high"), vseg(1, 1, 0.5, "low")], mode=mode, logo=True)
+    after = {**d, "outro": outro, "outroAt": "after"}
+    validate_for_render(EditList.model_validate(after), files)  # shorter than the outro is fine
+    for name in ("plain", "after"):
+        (tmp_path / name).mkdir()
+    plain, out = run(tmp_path / "plain", files, d), run(tmp_path / "after", files, after)
+    info = ffprobe_json(out)
+    assert int(streams(info, "video")[0]["nb_frames"]) == 60 + 180
+    png = tmp_path / "x.png"
+    end = _shot(plain, 1.95, png)
+    assert _apart(end, _shot(out, 1.95, png)) < 3          # nothing is covered
+    assert _apart(end, _shot(out, 7.9, png)) > 10          # the outro is there at the very end
+    if mode == "silent":
+        assert not streams(info, "audio")
+        return
+    assert float(streams(info, "audio")[0]["duration"]) == pytest.approx(8.0, abs=0.03)
+    assert _pitch(out, 1.4) == pytest.approx(300, rel=0.05)
+    assert _pitch(out, 2.1) == 0 and _pitch(out, 7.4) == 0
+
+
+def test_logo_is_gone_while_the_outro_plays_after(tmp_path, files):
+    shots = {}
+    for logo in (True, False):
+        folder = tmp_path / str(logo)
+        folder.mkdir()
+        out = run(folder, files, _clips([vseg(0, 1, 0, "low")], mode="silent", logo=logo,
+                                        outro="footage", outroAt="after"))
+        shots[logo] = [_shot(out, t, folder / "x.png").crop((878, 1094, 1032, 1248))
+                       for t in (0.95, 1.01, 4)]
+    apart = [_apart(a, b) for a, b in zip(shots[True], shots[False], strict=True)]
+    assert apart[0] > 8 and apart[1] < 3 and apart[2] < 3
+
+
+def test_outro_after_is_not_for_music():
+    d = el_dict("9:16", "music", [vseg(0, 3, 0)], 3.0)
+    with pytest.raises(ValidationError):
+        EditList.model_validate({**d, "outro": "card", "outroAt": "after"})
 
 
 def test_accepted_by_the_api(client, auth):

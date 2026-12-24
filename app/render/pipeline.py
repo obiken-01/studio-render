@@ -10,7 +10,7 @@ from app.models import FileMeta
 from app.render.assemble import assemble
 from app.render.ffmpeg import RenderError, run_ffmpeg
 from app.render.logo import LOGO_PATH
-from app.render.outro import outro_start_frame
+from app.render.outro import outro_start_frame, tail_frames
 from app.render.segments import photo_args, segment_frames, video_args
 from app.render.sound import sound_args, sound_stream
 
@@ -73,28 +73,30 @@ def _render(el, files, out_path, workdir, report, cancel, deadline) -> None:
     for i, seg in enumerate(el.timeline):
         part = workdir / f"seg_{i:03d}.mp4"
         meta = files[seg.source.fileId]
+        tail = tail_frames(el) if i == n - 1 else 0
+        nframes = segment_frames(seg, tail)
         # The corner logo goes away while the outro plays, so two logos never show at once.
         logo, logo_until = LOGO_PATH if el.logo else None, None
         if logo and outro_start is not None:
             left = outro_start - round(seg.slotStartSec * FPS)
             if left <= 0:
                 logo = None
-            elif left < segment_frames(seg):
+            elif left < nframes:
                 logo_until = (left - 0.5) / FPS  # half a frame early: never a rounding tie
         if seg.type == "video":
             args = video_args(seg, meta, out_w, out_h, part, logo, logo_until,
-                              same_color=outro_start is not None, hold=keep_sound)
+                              same_color=outro_start is not None, hold=keep_sound,
+                              tail=tail)
         else:
             # Photos are stored as upright RGB JPEGs at upload, so ffmpeg reads them directly.
             args = photo_args(seg, meta.path, meta.width, meta.height, out_w, out_h, part,
-                              logo, logo_until, same_color=outro_start is not None)
-        nframes = segment_frames(seg)
+                              logo, logo_until, same_color=outro_start is not None, tail=tail)
         run_ffmpeg(args, nframes / FPS,
                    lambda f, i=i: report(0.9 * (i + f) / n), cancel, deadline)
         if keep_sound:
             sound = workdir / f"snd_{i:03d}.wav"
             stream = sound_stream(meta.path) if seg.type == "video" else None
-            run_ffmpeg(sound_args(seg, meta, stream, sound), nframes / FPS,
+            run_ffmpeg(sound_args(seg, meta, stream, sound, tail), nframes / FPS,
                        lambda f: None, cancel, deadline)
             sounds.append(sound)
         parts.append(part)

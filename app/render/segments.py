@@ -26,10 +26,11 @@ def base_frames(seg) -> int:
     return max(1, round(seg.durationSec * FPS))
 
 
-def segment_frames(seg) -> int:
-    """Frames rendered in stage 1 (includes the crossfade overlap, if any)."""
+def segment_frames(seg, tail: int = 0) -> int:
+    """Frames rendered in stage 1 (includes the crossfade overlap, if any, and `tail` frames
+    held for the outro)."""
     extra = XFADE_FRAMES if getattr(seg, "transitionOut", "cut") == "crossfade" else 0
-    return base_frames(seg) + extra
+    return base_frames(seg) + extra + tail
 
 
 def _filters(stream: str | None, vf: str, logo: Path | None, out_w: int, out_h: int,
@@ -45,9 +46,10 @@ def _filters(stream: str | None, vf: str, logo: Path | None, out_w: int, out_h: 
 
 def video_args(seg: VideoSegment, meta: FileMeta, out_w: int, out_h: int, out: Path,
                logo: Path | None = None, logo_until: float | None = None,
-               same_color: bool = False, hold: bool = False) -> list[str]:
+               same_color: bool = False, hold: bool = False, tail: int = 0) -> list[str]:
     """`hold` makes the shot exactly as long as asked and in step with its own sound: a picture
-    that starts late or ends early is filled with its first or last frame."""
+    that starts late or ends early is filled with its first or last frame. `tail` freezes the
+    shot's last frame for that many frames more."""
     if seg.fit == "bars":
         sw, sh, x, y = contain_pad(meta.width, meta.height, out_w, out_h)
         size = f"scale={sw}:{sh},pad={out_w}:{out_h}:{x}:{y}:black"
@@ -55,14 +57,17 @@ def video_args(seg: VideoSegment, meta: FileMeta, out_w: int, out_h: int, out: P
         sw, sh, x, y = cover_crop(meta.width, meta.height, out_w, out_h,
                                   seg.crop.focusX, seg.crop.focusY)
         size = f"scale={sw}:{sh},crop={out_w}:{out_h}:{x}:{y}"
-    rate = f"fps={FPS}:start_time=0,tpad=stop=-1:stop_mode=clone" if hold else f"fps={FPS}"
+    rate = f"fps={FPS}"
+    if hold or tail:
+        end = f",trim=end_frame={base_frames(seg)}" if tail else ""
+        rate += f":start_time=0{end},tpad=stop=-1:stop_mode=clone"
     vf = f"{size},{rate},setsar=1,format=yuv420p"
     if same_color:
         vf += _SAME_COLOR
     # `0:V:0` is the first video stream that is not a cover picture: the one the probe measured.
     return [*INPUT_PROTOCOLS, "-ss", f"{seg.source.inSec:.6f}", "-i", str(meta.path),
             *_filters("0:V:0", vf, logo, out_w, out_h, logo_until), "-an",
-            "-frames:v", str(segment_frames(seg)), *_ENCODE, str(out)]
+            "-frames:v", str(segment_frames(seg, tail)), *_ENCODE, str(out)]
 
 
 def _motion_exprs(kind: str, frames: int) -> tuple[str, str, str]:
@@ -81,9 +86,10 @@ def _motion_exprs(kind: str, frames: int) -> tuple[str, str, str]:
 
 def photo_args(seg: PhotoSegment, image: Path, img_w: int, img_h: int,
                out_w: int, out_h: int, out: Path, logo: Path | None = None,
-               logo_until: float | None = None, same_color: bool = False) -> list[str]:
+               logo_until: float | None = None, same_color: bool = False,
+               tail: int = 0) -> list[str]:
     """`image` is an upright (EXIF already applied) picture of size img_w x img_h."""
-    frames = segment_frames(seg)
+    frames = segment_frames(seg, tail)
     # Work at twice the output size so zoompan's whole-pixel steps do not show as jitter.
     sw, sh, x, y = cover_crop(img_w, img_h, out_w * 2, out_h * 2,
                               seg.crop.focusX, seg.crop.focusY)

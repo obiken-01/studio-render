@@ -21,11 +21,13 @@ uploads and renders live on temp disk and are deleted after export or after a ti
    pieces are then joined and the music is added (or left out for a silent export). With an
    outro, the @lakbayOksi animation is drawn over the last 6 seconds, on the dimmed footage or on
    a blue end card. It adds no time, and the corner logo disappears when it starts.
+   An edit list can also do without a song (`music` left out): `audioMode: "clips"` plays the clips
+   with their own sound and `"silent"` without any. The page's Join clips mode uses this.
 5. **Download.** The page asks for a link that works for 5 minutes and the browser downloads the
    mp4 directly.
 
 Outputs are H.264 mp4 at 1080x1920 (9:16), 1920x1080 (16:9) or 1080x1350 (4:5). The original
-clip audio is always dropped. One render runs at a time; up to `STUDIO_QUEUE_MAX` more wait.
+clip audio is dropped, except with `audioMode: "clips"`. One render runs at a time; up to `STUDIO_QUEUE_MAX` more wait.
 
 ## What gets deleted, and when
 
@@ -71,6 +73,7 @@ app/
   draft.py       builds the draft edit list
   editlist.py    edit-list models and validation
   render/        crop math, FFmpeg runner, per-shot encode, logo overlay, assembly, job queue
+    sound.py     the clips' own sound, one wav per shot, for `audioMode: "clips"`
     outro.py     the outro drawn over the last 6 seconds when an edit list sets `outro`
   assets/        ralphy-logo.png, the logo drawn when an edit list sets `logo`; outro/, the
                  outro animations, one per mode and shape (180 frames at 30 fps, no audio)
@@ -164,7 +167,7 @@ every file belongs to it.
 | `POST /uploads/{uploadId}/complete` | Checks that every chunk arrived, probes the file and returns its metadata: `fileId`, `kind`, `filename`, `size`, `durationSec`, `width`, `height`, `fps`, `rotation`, `createdAt` (epoch seconds; the file expires `STUDIO_TTL_HOURS` after it). Every photo (JPG, PNG, HEIC, HEIF) is stored once as an upright RGB JPEG (EXIF orientation applied, quality 92, long side at most 4320 px, never upscaled), so `width`, `height` and `size` describe the stored JPEG. Photos over 200 megapixels are rejected. A song longer than 15 minutes is rejected (`audio_too_long`). An unreadable file is rejected. |
 | `POST /projects/analyze` | Body `{musicFileId}`. Returns `{beats, tempo, durationSec, peaks}`; `peaks` is 400 waveform values in 0 to 1 (loudest = 1) for drawing the song. Cached per file. |
 | `POST /projects/draft` | Body `{fileIds, musicFileId, aspect, pace, length, startSec?, audioMode, seed, variety?, template?}`. Returns `{editList, warnings}`. `aspect` is `9:16`, `16:9` or `4:5`; `pace` is `calm`, `medium` or `fast`; `length` is `15`, `30`, `60` or `"all"`; `audioMode` is `music` or `silent`. `variety` (default `false`) mixes shot lengths of 1 to 4 times the pace length (weighted towards short, never above 8 s, cuts stay on beats, same seed gives the same draft); off keeps every shot the same length (5 s cap). Templates ignore it. Unknown fields are rejected. |
-| `POST /renders` | Body is an edit list (at most 600 timeline segments and 5000 beats). It is validated, then queued. With `audioMode: "music"` the music range must lie within the song (`bad_music_range`). Optional `logo` (default `false`): when `true` the Ralphy logo is drawn in the lower right of every frame, at 85 % opacity with a soft shadow, one seventh of the short side wide, 48 px from the right edge and 48 px from the bottom (9:16: its bottom edge at 65 % of the height, above the Reels safe zone that keeps the bottom 35 % clear). Optional `outro` (default `"off"`): `"footage"` or `"card"` plays the @lakbayOksi animation over the last 6 seconds without making the video longer; the corner logo is hidden while it plays. The timeline must be at least 6 seconds (`outro_too_long`). Returns 202 `{jobId}`. |
+| `POST /renders` | Body is an edit list (at most 600 timeline segments and 5000 beats). It is validated, then queued. With `audioMode: "music"` the music range must lie within the song (`bad_music_range`). `music` is required only then. `audioMode: "clips"` keeps each clip's own sound (silence for photos and clips without sound). A video segment takes an optional `fit`: `"crop"` (default) fills the frame, `"bars"` shows the whole picture with black bars. Optional `logo` (default `false`): when `true` the Ralphy logo is drawn in the lower right of every frame, at 85 % opacity with a soft shadow, one seventh of the short side wide, 48 px from the right edge and 48 px from the bottom (9:16: its bottom edge at 65 % of the height, above the Reels safe zone that keeps the bottom 35 % clear). Optional `outro` (default `"off"`): `"footage"` or `"card"` plays the @lakbayOksi animation over the last 6 seconds without making the video longer; the corner logo is hidden while it plays. The timeline must be at least 6 seconds (`outro_too_long`). Returns 202 `{jobId}`. |
 | `GET /renders/{jobId}` | Returns `{jobId, status, percent, position, message}`. `status` is `queued` (with `position`), `running` (with `percent`), `done` or `failed` (with `message`). |
 | `POST /renders/{jobId}/download-link` | Only for a finished render. Returns `{url, expiresInSec}`: a path with a random token, valid for 300 seconds. |
 | `GET /renders/{jobId}/file?token=...` | Streams the mp4 as an attachment. No Bearer header; the token authorises it. The mp4 is deleted 15 minutes after a download completes. |

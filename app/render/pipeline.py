@@ -12,6 +12,7 @@ from app.render.ffmpeg import RenderError, run_ffmpeg
 from app.render.logo import LOGO_PATH
 from app.render.outro import outro_start_frame
 from app.render.segments import photo_args, segment_frames, video_args
+from app.render.sound import sound_args, sound_stream
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +66,9 @@ def _render(el, files, out_path, workdir, report, cancel, deadline) -> None:
         raise RenderError(FAILED)
 
     outro_start = outro_start_frame(el)
+    keep_sound = el.audioMode == "clips"
     parts: list[Path] = []
+    sounds: list[Path] = []
     frames: list[int] = []
     for i, seg in enumerate(el.timeline):
         part = workdir / f"seg_{i:03d}.mp4"
@@ -80,7 +83,7 @@ def _render(el, files, out_path, workdir, report, cancel, deadline) -> None:
                 logo_until = (left - 0.5) / FPS  # half a frame early: never a rounding tie
         if seg.type == "video":
             args = video_args(seg, meta, out_w, out_h, part, logo, logo_until,
-                              same_color=outro_start is not None)
+                              same_color=outro_start is not None, hold=keep_sound)
         else:
             # Photos are stored as upright RGB JPEGs at upload, so ffmpeg reads them directly.
             args = photo_args(seg, meta.path, meta.width, meta.height, out_w, out_h, part,
@@ -88,10 +91,16 @@ def _render(el, files, out_path, workdir, report, cancel, deadline) -> None:
         nframes = segment_frames(seg)
         run_ffmpeg(args, nframes / FPS,
                    lambda f, i=i: report(0.9 * (i + f) / n), cancel, deadline)
+        if keep_sound:
+            sound = workdir / f"snd_{i:03d}.wav"
+            stream = sound_stream(meta.path) if seg.type == "video" else None
+            run_ffmpeg(sound_args(seg, meta, stream, sound), nframes / FPS,
+                       lambda f: None, cancel, deadline)
+            sounds.append(sound)
         parts.append(part)
         frames.append(nframes)
         report(0.9 * (i + 1) / n)
 
     music = files[el.music.fileId] if el.audioMode == "music" else None
     assemble(el, parts, frames, music, out_path, workdir,
-             lambda f: report(0.9 + 0.1 * f), cancel, deadline)
+             lambda f: report(0.9 + 0.1 * f), cancel, deadline, sounds)

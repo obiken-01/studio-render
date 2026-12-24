@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.errors import ApiError
 from app.models import FileMeta
@@ -68,6 +68,8 @@ class VideoSegment(_Strict):
     durationSec: float = Field(gt=0)
     source: VideoSource
     crop: Crop = Field(default_factory=Crop)
+    # "crop" fills the frame and cuts what does not fit; "bars" shows the whole picture.
+    fit: Literal["crop", "bars"] = "crop"
     transitionOut: Literal["cut", "crossfade"] = "cut"
 
 
@@ -95,13 +97,21 @@ Segment = Annotated[
 class EditList(_Strict):
     version: Literal[1]
     project: Project
-    music: Music
-    audioMode: Literal["music", "silent"]
+    # None when the video is made of clips alone, with no song to cut to.
+    music: Music | None = None
+    # "clips" keeps the sound the clips were uploaded with.
+    audioMode: Literal["music", "silent", "clips"]
     timeline: list[Segment] = Field(min_length=1, max_length=MAX_SEGMENTS)
     # Draw the Ralphy logo in the lower right of every frame. Off for older clients.
     logo: bool = False
     # Draw the @lakbayOksi outro over the last six seconds. Off for older clients.
     outro: Literal["off", "footage", "card"] = "off"
+
+    @model_validator(mode="after")
+    def _music_mode_has_music(self):
+        if self.audioMode == "music" and self.music is None:
+            raise ValueError("audioMode music needs a song")
+        return self
 
 
 def _err(code: str, message: str, details: dict | None = None) -> ApiError:
@@ -128,13 +138,14 @@ def validate_structure(el: EditList) -> None:
             )
         expected = seg.slotStartSec + seg.durationSec
 
-    music_len = el.music.endSec - el.music.startSec
-    if abs(expected - music_len) > FRAME:
-        raise _err(
-            "duration_mismatch",
-            "The slots do not add up to the length of the chosen music section.",
-            {"timelineSec": round(expected, 3), "musicSec": round(music_len, 3)},
-        )
+    if el.music is not None:
+        music_len = el.music.endSec - el.music.startSec
+        if abs(expected - music_len) > FRAME:
+            raise _err(
+                "duration_mismatch",
+                "The slots do not add up to the length of the chosen music section.",
+                {"timelineSec": round(expected, 3), "musicSec": round(music_len, 3)},
+            )
 
     last = el.timeline[-1]
     if getattr(last, "transitionOut", "cut") == "crossfade":

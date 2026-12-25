@@ -6,6 +6,7 @@ import pytest
 
 from app.editlist import EditList
 from app.errors import ApiError
+from app.main import _sweep_loop
 from app.models import FileMeta
 from app.render import worker as worker_mod
 from app.render.ffmpeg import RenderError
@@ -350,3 +351,22 @@ def test_job_running_at_graceful_stop_shows_restart_message(make_queue, el, stor
     assert loaded.message == "The service restarted, please render again."
     assert list(store.renders_dir.iterdir()) == []
     assert list(store.work_dir.iterdir()) == []
+
+
+def test_sweeper_releases_file_memory_only_between_renders(make_queue, el, store, monkeypatch):
+    released = threading.Event()
+    monkeypatch.setattr(store, "release_memory", released.set)
+    gate = Gate()
+    q = make_queue(gate)
+    q.submit(el)
+    assert gate.started.wait(5)
+    stop = threading.Event()
+    sweeper = threading.Thread(target=_sweep_loop, args=(store, q, stop, 0.01), daemon=True)
+    sweeper.start()
+    try:
+        assert not released.wait(0.3)
+        gate.release.set()
+        assert released.wait(5)
+    finally:
+        stop.set()
+        sweeper.join(5)

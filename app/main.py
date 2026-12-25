@@ -17,7 +17,7 @@ from app.strip_worker import get_strip_worker
 
 logger = logging.getLogger(__name__)
 
-SWEEP_INTERVAL_SEC = 600
+SWEEP_INTERVAL_SEC = 60
 
 
 def _sweep_loop(store: Store, queue: RenderQueue, stop: threading.Event,
@@ -27,6 +27,8 @@ def _sweep_loop(store: Store, queue: RenderQueue, stop: threading.Event,
             now = time.time()
             store.sweep(now)
             queue.sweep(now)
+            if not queue.rendering():  # a render reads the same files again and again
+                store.release_memory()
         except Exception:
             logger.exception("sweep failed")
 

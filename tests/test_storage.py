@@ -470,3 +470,19 @@ def test_corrupt_state_then_sweep_removes_old_files(store, settings, tmp_path):
     assert again.sweep(time.time() + 24 * 3600 + 1) == 1
     assert not meta.path.exists()
     assert (settings.studio_data_dir / "state.json").exists()
+
+
+def test_release_memory_reaches_every_file_and_keeps_it(store, monkeypatch):
+    stored = [store.files_dir / "a.mp4", store.uploads_dir / "b.part", store.renders_dir / "c.mp4"]
+    for path in stored:
+        path.write_bytes(b"x" * 5000)
+    released = []
+
+    def fadvise(fd, offset, length, advice):
+        assert (offset, length, advice) == (0, 0, os.POSIX_FADV_DONTNEED)
+        released.append(os.fstat(fd).st_ino)
+
+    monkeypatch.setattr(os, "posix_fadvise", fadvise)
+    store.release_memory()
+    assert {p.stat().st_ino for p in stored} <= set(released)
+    assert all(p.read_bytes() == b"x" * 5000 for p in stored)

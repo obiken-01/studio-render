@@ -174,6 +174,10 @@ class RenderQueue:
             return [(Job(**asdict(j)), line.get(j.job_id) if j.status == "queued" else None)
                     for j in sorted(self._jobs.values(), key=lambda j: j.created_at)]
 
+    def rendering(self) -> bool:
+        with self._lock:
+            return any(j.status == "running" for j in self._jobs.values())
+
     def delete(self, job_id: str) -> None:
         with self._lock:
             if job_id not in self._jobs:

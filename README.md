@@ -39,7 +39,16 @@ clip audio is dropped, except with `audioMode: "clips"`. One render runs at a ti
 | Strips (frame pictures) | With their file: when it is deleted, expires or the project is cleared. A strip left without its file is removed by the sweep after `STUDIO_TTL_HOURS`. |
 | Everything | On `DELETE /projects/current`, and on any redeploy or restart where the disk is not kept. |
 
-A sweeper runs every 10 minutes, so a timed deletion can happen up to 10 minutes late.
+A sweeper runs every minute, so a timed deletion can happen up to a minute late.
+
+## Memory when idle
+
+Railway bills memory by the minute, so the service holds little while nobody uses it:
+
+- When no render is running, the sweeper asks Linux to drop its in-memory copy of the stored files
+  (`Store.release_memory`). Without that, a stored file can count as memory until it is deleted.
+- Songs are analysed in a process of their own (`python -m app.beats`), because librosa keeps
+  about 300 MB for as long as its process lives. Do not import librosa in the service itself.
 
 ## Security notes
 

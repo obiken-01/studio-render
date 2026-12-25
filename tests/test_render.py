@@ -250,7 +250,7 @@ def test_beat_decode_restricts_protocols(files, monkeypatch):
     real = subprocess.run
     monkeypatch.setattr(beats_mod.subprocess, "run",
                         lambda args, **kw: seen.append(args) or real(args, **kw))
-    beats_mod.analyze(files["music"].path)
+    beats_mod.analyze_in_process(files["music"].path)
     assert _inputs_are_restricted(seen[0]) == 1
 
 

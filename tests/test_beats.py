@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import pytest
 
 from app import beats as beats_mod
@@ -60,3 +63,10 @@ def test_cache_is_bounded(tmp_path, monkeypatch):
     for i in range(20):
         analyze_cached(_meta(tmp_path / "x.wav", file_id=f"up_{i}"))
     assert len(beats_mod._cache) == 8
+
+
+def test_analysis_does_not_load_librosa_into_the_service(tmp_path):
+    song = make_click_track(tmp_path / "c.wav", bpm=120, dur=8)
+    code = ("import sys; from app.beats import analyze; analyze(sys.argv[1]);"
+            "sys.exit('librosa' in sys.modules or 'numba' in sys.modules)")
+    assert subprocess.run([sys.executable, "-c", code, str(song)]).returncode == 0

@@ -1,8 +1,10 @@
+import json
 import logging
 import subprocess
+import sys
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from app.errors import ApiError
@@ -14,6 +16,7 @@ logger = logging.getLogger(__name__)
 MIN_BEATS = 4
 SAMPLE_RATE = 22050
 DECODE_TIMEOUT_SEC = 300
+ANALYZE_TIMEOUT_SEC = 600
 _CACHE_SIZE = 8
 PEAK_BUCKETS = 400
 
@@ -83,7 +86,19 @@ def _decode(path: Path):
 
 
 def analyze(path: Path) -> BeatAnalysis:
-    # librosa is slow to import, so it is loaded only when a song is actually analysed.
+    """Beats, tempo and waveform of a song, worked out in a process of its own. librosa keeps
+    about 300 MB for as long as its process lives, so the service itself never loads it."""
+    proc = subprocess.run(
+        [sys.executable, "-m", "app.beats", str(Path(path).resolve())],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,  # stderr goes to the service log
+        cwd=Path(__file__).resolve().parent.parent, timeout=ANALYZE_TIMEOUT_SEC, check=True)
+    result = json.loads(proc.stdout)
+    if "error" in result:
+        raise ApiError(**result["error"])
+    return BeatAnalysis(**result)
+
+
+def analyze_in_process(path: Path) -> BeatAnalysis:
     import librosa
     import numpy as np
 
@@ -121,3 +136,15 @@ def analyze_cached(store_file: FileMeta) -> BeatAnalysis:
         while len(_cache) > _CACHE_SIZE:
             _cache.popitem(last=False)
     return result
+
+
+def _main(path: str) -> None:
+    try:
+        result = asdict(analyze_in_process(Path(path)))
+    except ApiError as e:
+        result = {"error": {"status": e.status, "code": e.code, "message": e.message}}
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    _main(sys.argv[1])

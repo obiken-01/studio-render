@@ -378,6 +378,24 @@ class Store:
                 self._save()
         return removed
 
+    def release_memory(self) -> None:
+        """Ask Linux to drop its in-memory copy of every stored file. That copy counts towards
+        the container's memory, which Railway bills by the minute, and it otherwise stays until
+        the file is deleted. The files stay on disk and are read from there when needed."""
+        for folder, _, names in os.walk(self.data_dir):
+            for name in names:
+                try:
+                    fd = os.open(os.path.join(folder, name), os.O_RDONLY)
+                except OSError:  # deleted meanwhile
+                    continue
+                try:
+                    os.fsync(fd)  # only data already on disk can be dropped
+                    os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+                except OSError:
+                    logger.warning("could not release the memory of a file", exc_info=True)
+                finally:
+                    os.close(fd)
+
 
 _stores: dict[str, Store] = {}
 _stores_lock = threading.Lock()

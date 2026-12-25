@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.editlist import FPS, EditList
 from app.models import FileMeta
-from app.render.assemble import assemble
+from app.render.assemble import assemble, encodes_again
 from app.render.ffmpeg import RenderError, run_ffmpeg
 from app.render.logo import LOGO_PATH
 from app.render.outro import outro_start_frame, tail_frames
@@ -67,6 +67,8 @@ def _render(el, files, out_path, workdir, report, cancel, deadline) -> None:
 
     outro_start = outro_start_frame(el)
     keep_sound = el.audioMode == "clips"
+    # Made small once only: shots that are encoded again while joining stay at full quality here.
+    small = el.quality == "small" and not encodes_again(el)
     parts: list[Path] = []
     sounds: list[Path] = []
     frames: list[int] = []
@@ -86,11 +88,12 @@ def _render(el, files, out_path, workdir, report, cancel, deadline) -> None:
         if seg.type == "video":
             args = video_args(seg, meta, out_w, out_h, part, logo, logo_until,
                               same_color=outro_start is not None, hold=keep_sound,
-                              tail=tail)
+                              tail=tail, small=small)
         else:
             # Photos are stored as upright RGB JPEGs at upload, so ffmpeg reads them directly.
             args = photo_args(seg, meta.path, meta.width, meta.height, out_w, out_h, part,
-                              logo, logo_until, same_color=outro_start is not None, tail=tail)
+                              logo, logo_until, same_color=outro_start is not None, tail=tail,
+                              small=small)
         run_ffmpeg(args, nframes / FPS,
                    lambda f, i=i: report(0.9 * (i + f) / n), cancel, deadline)
         if keep_sound:

@@ -7,6 +7,7 @@ from app.editlist import FPS, XFADE_FRAMES, XFADE_SEC, EditList
 from app.models import FileMeta
 from app.render.ffmpeg import INPUT_PROTOCOLS, run_ffmpeg
 from app.render.outro import outro_filter, outro_input, tail_frames
+from app.render.segments import SMALL
 
 _TB = "1/15360"
 
@@ -41,12 +42,22 @@ def _filter_graph(el: EditList, frames: list[int]) -> tuple[str, str]:
     return ";".join(parts), acc
 
 
+def encodes_again(el: EditList) -> bool:
+    """Crossfades and the outro are drawn while joining, so the picture is encoded once more.
+    Otherwise the shots are copied into the final file as they are."""
+    return el.outro != "off" or _has_crossfade(el)
+
+
+def _has_crossfade(el: EditList) -> bool:
+    return any(s.transitionOut == "crossfade" for s in el.timeline[:-1])
+
+
 def assemble(el: EditList, parts: list[Path], frames: list[int], music: FileMeta | None,
              out_path: Path, workdir: Path, on_progress: Callable[[float], None],
              cancel: threading.Event, deadline: float,
              sounds: list[Path] | None = None) -> None:
     """`sounds` is one wav per segment (the clips' own sound); it is not used with `music`."""
-    crossfades = any(s.transitionOut == "crossfade" for s in el.timeline[:-1])
+    crossfades = _has_crossfade(el)
     total_frames = sum(round(s.durationSec * FPS) or 1 for s in el.timeline) + tail_frames(el)
     total_sec = total_frames / FPS
 
@@ -72,14 +83,15 @@ def assemble(el: EditList, parts: list[Path], frames: list[int], music: FileMeta
     if el.outro != "off":
         args += outro_input(el)  # last, so the sound keeps its input number
 
-    if crossfades or el.outro != "off":
+    if encodes_again(el):
         graph, label = _filter_graph(el, frames) if crossfades else ("", "0:v")
         if el.outro != "off":
             index = body_inputs + (music is not None or bool(sounds))
             graph = ";".join(filter(None, [graph, outro_filter(el, label, index)]))
             label = "v"
         args += ["-filter_complex", graph, "-map", f"[{label}]",
-                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+                 "-c:v", "libx264", "-preset", "veryfast",
+                 *(SMALL if el.quality == "small" else ["-crf", "20"]), "-pix_fmt", "yuv420p"]
     else:
         args += ["-map", "0:v:0", "-c:v", "copy"]
 

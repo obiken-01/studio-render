@@ -11,8 +11,13 @@ from app.render.logo import logo_filter
 # the segment before it is rendered that many frames longer to keep the total length unchanged.
 ZOOM_MAX = 1.15
 
-_ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-g", str(FPS),
+_ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-g", str(FPS),
            "-video_track_timescale", "15360"]
+_BEST = ["-crf", "18"]
+# For `quality: "small"`, on whichever stage writes the final picture. The preset stays the same,
+# because slower ones need about 200 MB more memory. The rate cap (10 Mbit/s, about 75 MB a
+# minute) is there for busy footage; its buffer is short because it starts full in every shot.
+SMALL = ["-crf", "23", "-maxrate", "10M", "-bufsize", "5M"]
 
 
 # Shots keep the colour tags of their source. When the joined video is filtered (the outro),
@@ -46,7 +51,8 @@ def _filters(stream: str | None, vf: str, logo: Path | None, out_w: int, out_h: 
 
 def video_args(seg: VideoSegment, meta: FileMeta, out_w: int, out_h: int, out: Path,
                logo: Path | None = None, logo_until: float | None = None,
-               same_color: bool = False, hold: bool = False, tail: int = 0) -> list[str]:
+               same_color: bool = False, hold: bool = False, tail: int = 0,
+               small: bool = False) -> list[str]:
     """`hold` makes the shot exactly as long as asked and in step with its own sound: a picture
     that starts late or ends early is filled with its first or last frame. `tail` freezes the
     shot's last frame for that many frames more."""
@@ -67,7 +73,8 @@ def video_args(seg: VideoSegment, meta: FileMeta, out_w: int, out_h: int, out: P
     # `0:V:0` is the first video stream that is not a cover picture: the one the probe measured.
     return [*INPUT_PROTOCOLS, "-ss", f"{seg.source.inSec:.6f}", "-i", str(meta.path),
             *_filters("0:V:0", vf, logo, out_w, out_h, logo_until), "-an",
-            "-frames:v", str(segment_frames(seg, tail)), *_ENCODE, str(out)]
+            "-frames:v", str(segment_frames(seg, tail)), *_ENCODE,
+            *(SMALL if small else _BEST), str(out)]
 
 
 def _motion_exprs(kind: str, frames: int) -> tuple[str, str, str]:
@@ -87,7 +94,7 @@ def _motion_exprs(kind: str, frames: int) -> tuple[str, str, str]:
 def photo_args(seg: PhotoSegment, image: Path, img_w: int, img_h: int,
                out_w: int, out_h: int, out: Path, logo: Path | None = None,
                logo_until: float | None = None, same_color: bool = False,
-               tail: int = 0) -> list[str]:
+               tail: int = 0, small: bool = False) -> list[str]:
     """`image` is an upright (EXIF already applied) picture of size img_w x img_h."""
     frames = segment_frames(seg, tail)
     # Work at twice the output size so zoompan's whole-pixel steps do not show as jitter.
@@ -102,4 +109,5 @@ def photo_args(seg: PhotoSegment, image: Path, img_w: int, img_h: int,
     # -loop 1 sits before the photo's -i, so it loops the photo only, never the logo.
     return [*INPUT_PROTOCOLS, "-loop", "1", "-i", str(image),
             *_filters(None, vf, logo, out_w, out_h, logo_until), "-an",
-            "-frames:v", str(frames), *_ENCODE, str(out)]
+            "-frames:v", str(frames), *_ENCODE,
+            *(SMALL if small else _BEST), str(out)]

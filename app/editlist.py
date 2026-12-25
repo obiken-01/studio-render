@@ -109,6 +109,8 @@ class EditList(_Strict):
     # "after" plays the outro once the video has ended, over its frozen last frame, which makes
     # the video six seconds longer. Not for videos cut to a song.
     outroAt: Literal["over", "after"] = "over"
+    # "small" makes a much smaller file with slightly less fine detail.
+    quality: Literal["best", "small"] = "best"
 
     @model_validator(mode="after")
     def _music_mode_has_music(self):
